@@ -1,8 +1,13 @@
+import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
-import { ApiModule } from './api.module';
+import { ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@app/config';
+import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(ApiModule);
-  await app.listen(process.env.port ?? 3000);
+  const app = await NestFactory.create(AppModule);
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  const config = app.get(ConfigService);
+  await app.listen(config.port, config.host);
 }
-bootstrap();
+void bootstrap();
