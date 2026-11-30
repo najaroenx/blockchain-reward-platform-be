@@ -24,4 +24,16 @@ export class ConfigService {
   get port(): number {
     return this.env.PORT;
   }
+
+  get authSigningKeyId(): string | undefined {
+    return this.env.AUTH_SIGNING_KEY_ID;
+  }
+
+  get authSigningKmsRegion(): string | undefined {
+    return this.env.AUTH_SIGNING_KMS_REGION;
+  }
+
+  get authSigningPrivateKeyPem(): string | undefined {
+    return this.env.AUTH_SIGNING_PRIVATE_KEY_PEM;
+  }
 }

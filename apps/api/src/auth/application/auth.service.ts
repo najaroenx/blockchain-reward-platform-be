@@ -1,0 +1,213 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { normalizeEmail, Subject } from '../domain/subject';
+import { LoginResult } from './dto/login-result.dto';
+import { RefreshResult } from './dto/refresh-result.dto';
+import { SessionSummary } from './dto/session-summary.dto';
+import {
+  AccountLockedException,
+  InvalidCredentialsException,
+  RefreshTokenExpiredException,
+  RefreshTokenInvalidException,
+  RefreshTokenRevokedException,
+  SessionCompromisedException,
+} from './exceptions/auth.exceptions';
+import { AdminAccountReaderPort } from './ports/admin-account-reader.port';
+import { AuthSessionStorePort } from './ports/auth-session-store.port';
+import { LoginAttemptTrackerPort } from './ports/login-attempt-tracker.port';
+import { PasswordHasherPort } from './ports/password-hasher.port';
+import { TokenSignerPort } from './ports/token-signer.port';
+
+export const ACCESS_TTL_SECONDS = 900;
+export const REFRESH_TTL_SECONDS = 60 * 60 * 24 * 30;
+
+// A syntactically valid argon2id PHC string with no real credential behind it. `login` always
+// runs `hasher.verify` against *some* hash, even when no account matches the email, so that the
+// "no such email" and "wrong password" paths take the same time and the endpoint can't be used to
+// enumerate registered emails. PasswordHasherPort.verify must never throw on a malformed hash.
+const DUMMY_PASSWORD_HASH =
+  '$argon2id$v=19$m=65536,t=3,p=4$AAAAAAAAAAAAAAAAAAAAAA$' +
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+function shortId(prefix: string): string {
+  return `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+}
+
+/** 256 bits from a CSPRNG, url-safe. Never stored as presented — only its sha256. */
+function newRefreshToken(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+export interface LoginContext {
+  readonly ipHash: Buffer;
+  readonly userAgentHash?: Buffer | null;
+}
+
+/**
+ * Plain class, no Nest/TypeORM — ported from legacy-python's AuthService.
+ * Wiring (which port implementations to inject) is the module's job.
+ */
+export class AuthService {
+  constructor(
+    private readonly accounts: AdminAccountReaderPort,
+    private readonly sessions: AuthSessionStorePort,
+    private readonly attempts: LoginAttemptTrackerPort,
+    private readonly hasher: PasswordHasherPort,
+    private readonly signer: TokenSignerPort,
+  ) {}
+
+  async login(
+    email: string,
+    password: string,
+    ctx: LoginContext,
+  ): Promise<LoginResult> {
+    const emailNormalized = normalizeEmail(email);
+    // Hashed here, not passed in: lockout lookups must key on the same normalized form used
+    // to find the account, or a case/whitespace variant would dodge the lockout entirely.
+    const identifierHash = createHash('sha256')
+      .update(emailNormalized)
+      .digest();
+
+    if (await this.attempts.isLocked(identifierHash)) {
+      throw new AccountLockedException();
+    }
+
+    const account = await this.accounts.findByEmail(emailNormalized);
+
+    // Verify runs whether or not an account was found, against a dummy hash if not, so a
+    // missing email takes the same time as a wrong password (see DUMMY_PASSWORD_HASH).
+    const hashToCheck =
+      account !== null ? account.passwordHash : DUMMY_PASSWORD_HASH;
+    const passwordOk = await this.hasher.verify(hashToCheck, password);
+    const allowed =
+      account !== null && passwordOk && account.disabledAt === null;
+
+    if (!allowed) {
+      await this.attempts.recordFailure(identifierHash, ctx.ipHash);
+      throw new InvalidCredentialsException();
+    }
+    const acct = account!;
+
+    const sessionId = shortId('ses');
+    const familyId = shortId('fam');
+    const refreshToken = newRefreshToken();
+    const expiresAt = new Date(Date.now() + REFRESH_TTL_SECONDS * 1000);
+
+    await this.sessions.create({
+      sessionId,
+      adminId: acct.id,
+      familyId,
+      refreshToken,
+      expiresAt,
+      userAgentHash: ctx.userAgentHash ?? null,
+      ipHash: ctx.ipHash,
+    });
+    await this.attempts.recordSuccess(identifierHash, ctx.ipHash);
+    await this.accounts.touchLastLogin(acct.id);
+
+    const subject: Subject = {
+      kind: 'MERCHANT_ADMIN',
+      id: acct.id,
+      merchantId: acct.merchantId,
+    };
+    const accessToken = await this.signer.sign(subject, sessionId);
+    return {
+      subject,
+      merchantStatus: acct.merchantStatus,
+      accessToken,
+      refreshToken,
+      expiresIn: ACCESS_TTL_SECONDS,
+    };
+  }
+
+  async refresh(
+    presentedToken: string,
+    ipHash: Buffer | null,
+  ): Promise<RefreshResult> {
+    const current = await this.sessions.findByToken(presentedToken);
+    if (current === null) {
+      throw new RefreshTokenInvalidException();
+    }
+
+    // Presented a second time: only possible if someone else now holds this token too.
+    // Revoking the whole family, not just this request, is the point — see migration
+    // 0005_feat03_revoke_reason's `uq_session_parent` index, which is what actually enforces
+    // the "rotates into exactly one child" half of this guarantee. The revocation must commit
+    // even though this method also throws: the repository/use-case boundary that runs this must
+    // commit inside its own transaction before the exception propagates out, not let it roll back.
+    if (current.usedAt !== null) {
+      const revokedCount = await this.sessions.revokeFamily(
+        current.familyId,
+        'REUSE_DETECTED',
+      );
+      throw new SessionCompromisedException(current.familyId, revokedCount);
+    }
+
+    if (current.revokedAt !== null) {
+      throw new RefreshTokenRevokedException();
+    }
+    if (current.expiresAt.getTime() <= Date.now()) {
+      throw new RefreshTokenExpiredException();
+    }
+
+    const adminId = current.merchantAdminId;
+    if (adminId === null) {
+      throw new Error(
+        'invariant violated: merchant_admin session with no merchantAdminId',
+      );
+    }
+
+    // FEAT-03 T14: a disabled account keeps no live session. `login` already refuses it, but
+    // a refresh token issued before the account was disabled would otherwise keep minting
+    // access tokens for up to REFRESH_TTL_SECONDS. Revoke every session of the account, not
+    // only this family, so its other devices stop too. Same commit requirement as the reuse
+    // branch above.
+    if (await this.accounts.isDisabled(adminId)) {
+      await this.sessions.revokeAllForAdmin(adminId, 'ADMIN_REVOKED');
+      throw new RefreshTokenRevokedException();
+    }
+
+    const nextSessionId = shortId('ses');
+    const nextRefreshToken = newRefreshToken();
+    const expiresAt = new Date(Date.now() + REFRESH_TTL_SECONDS * 1000);
+
+    await this.sessions.rotate(current, {
+      nextSessionId,
+      refreshToken: nextRefreshToken,
+      expiresAt,
+      ipHash,
+    });
+
+    const subject: Subject = { kind: 'MERCHANT_ADMIN', id: adminId };
+    const accessToken = await this.signer.sign(subject, nextSessionId);
+    return {
+      subject,
+      accessToken,
+      refreshToken: nextRefreshToken,
+      expiresIn: ACCESS_TTL_SECONDS,
+    };
+  }
+
+  async logout(sessionId: string): Promise<void> {
+    await this.sessions.revoke(sessionId, 'LOGOUT');
+  }
+
+  async revokeAllFor(
+    adminId: string,
+    reason = 'ADMIN_REVOKED',
+  ): Promise<number> {
+    return this.sessions.revokeAllForAdmin(adminId, reason);
+  }
+
+  async listSessions(
+    adminId: string,
+    currentSessionId: string,
+  ): Promise<readonly SessionSummary[]> {
+    const live = await this.sessions.listLiveForAdmin(adminId);
+    return live.map((s) => ({
+      sessionId: s.id,
+      current: s.id === currentSessionId,
+      createdAt: s.createdAt.toISOString(),
+      expiresAt: s.expiresAt.toISOString(),
+    }));
+  }
+}

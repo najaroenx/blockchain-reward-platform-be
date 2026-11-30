@@ -1,0 +1,76 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import {
+  AuthEventEntity,
+  AuthSessionEntity,
+  LoginAttemptEntity,
+  LoginLockoutEntity,
+  MerchantAdminEntity,
+} from '@app/database';
+import { registerException } from '../common/http/exception-registry';
+import { AuthService } from './application/auth.service';
+import {
+  AccountLockedException,
+  InvalidCredentialsException,
+  RefreshTokenExpiredException,
+  RefreshTokenInvalidException,
+  RefreshTokenRevokedException,
+  SessionCompromisedException,
+} from './application/exceptions/auth.exceptions';
+import {
+  TOKEN_SIGNER,
+  TokenSignerPort,
+} from './application/ports/token-signer.port';
+import { Argon2PasswordHasher } from './infrastructure/hashing/argon2-password-hasher';
+import { SqlAdminAccountReader } from './infrastructure/sql-admin-account-reader';
+import { SqlAuthSessionStore } from './infrastructure/sql-auth-session-store';
+import { SqlLoginAttemptTracker } from './infrastructure/sql-login-attempt-tracker';
+import { tokenSigningProviders } from './infrastructure/signing/token-signing.provider';
+import { AuthController } from './presentation/auth.controller';
+import { BearerAuthGuard } from './presentation/guards/bearer-auth.guard';
+
+registerException(AccountLockedException, 423, 'ACCOUNT_LOCKED');
+registerException(InvalidCredentialsException, 401, 'INVALID_CREDENTIALS');
+registerException(RefreshTokenInvalidException, 401, 'REFRESH_TOKEN_INVALID');
+registerException(RefreshTokenExpiredException, 401, 'REFRESH_TOKEN_EXPIRED');
+registerException(RefreshTokenRevokedException, 401, 'REFRESH_TOKEN_REVOKED');
+registerException(SessionCompromisedException, 401, 'SESSION_COMPROMISED');
+
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([
+      MerchantAdminEntity,
+      AuthSessionEntity,
+      AuthEventEntity,
+      LoginAttemptEntity,
+      LoginLockoutEntity,
+    ]),
+  ],
+  controllers: [AuthController],
+  providers: [
+    SqlAdminAccountReader,
+    SqlAuthSessionStore,
+    SqlLoginAttemptTracker,
+    Argon2PasswordHasher,
+    ...tokenSigningProviders,
+    BearerAuthGuard,
+    {
+      provide: AuthService,
+      useFactory: (
+        accounts: SqlAdminAccountReader,
+        sessions: SqlAuthSessionStore,
+        attempts: SqlLoginAttemptTracker,
+        hasher: Argon2PasswordHasher,
+        signer: TokenSignerPort,
+      ) => new AuthService(accounts, sessions, attempts, hasher, signer),
+      inject: [
+        SqlAdminAccountReader,
+        SqlAuthSessionStore,
+        SqlLoginAttemptTracker,
+        Argon2PasswordHasher,
+        TOKEN_SIGNER,
+      ],
+    },
+  ],
+})
+export class AuthModule {}
