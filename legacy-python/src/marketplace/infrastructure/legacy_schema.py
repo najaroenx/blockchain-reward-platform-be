@@ -727,9 +727,45 @@ outbox = sa.Table(
     sa.Column("payload", sa.JSON(), nullable=False),
     sa.Column("created_at", TS, nullable=False, server_default=sa.func.now()),
     sa.Column("sent_at", TS, nullable=True),
+    sa.Index(
+        "ix_worker_outbox_pending",
+        "created_at",
+        "id",
+        postgresql_where=sa.text("sent_at IS NULL"),
+        sqlite_where=sa.text("sent_at IS NULL"),
+    ),
     # migration 0003 · T7 · versioned topic · PostgreSQL only (SQLite has no regex operator)
     sa.CheckConstraint(r"topic ~ '\.v[0-9]+$'", name="ck_outbox_topic_version").ddl_if(
         dialect="postgresql"
+    ),
+)
+
+worker_attempt = sa.Table(
+    "worker_attempt",
+    Base.metadata,
+    sa.Column("id", sa.Text(), primary_key=True),
+    sa.Column(
+        "outbox_id", sa.Text(), sa.ForeignKey("outbox.id", ondelete="CASCADE"), nullable=False
+    ),
+    sa.Column("attempt_no", sa.Integer(), nullable=False),
+    sa.Column("worker_id", sa.Text(), nullable=False),
+    sa.Column("started_at", TS, server_default=sa.func.now(), nullable=False),
+    sa.Column("lease_until", TS, nullable=False),
+    sa.Column("finished_at", TS),
+    sa.Column("outcome", sa.String(16)),
+    sa.Column("retry_at", TS),
+    sa.Column("error_type", sa.String(64)),
+    sa.UniqueConstraint("outbox_id", "attempt_no", name="uq_worker_attempt_number"),
+    _partial_unique("uq_worker_attempt_active", "outbox_id", where="finished_at IS NULL"),
+    sa.CheckConstraint("attempt_no > 0", name="ck_worker_attempt_number"),
+    sa.CheckConstraint("outcome IN ('SUCCEEDED', 'RETRY')", name="ck_worker_attempt_outcome"),
+    sa.CheckConstraint(
+        "(finished_at IS NULL) = (outcome IS NULL)", name="ck_worker_attempt_completion"
+    ),
+    sa.CheckConstraint(
+        "COALESCE(outcome = 'RETRY', false) = (retry_at IS NOT NULL AND error_type IS NOT NULL)"
+        " AND (retry_at IS NULL) = (error_type IS NULL)",
+        name="ck_worker_attempt_retry",
     ),
 )
 

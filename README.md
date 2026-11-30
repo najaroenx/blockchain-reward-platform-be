@@ -9,11 +9,12 @@ Backend สำหรับ coupon marketplace บน EVM กำลังย้�
 ```text
 apps/
   api/      HTTP API
-  worker/   transaction worker (ยังไม่ implement)
+  worker/   PostgreSQL outbox worker
   indexer/  chain indexer (ยังไม่ implement)
 ```
 
-สถานะ: scaffold เปล่า ยังไม่มี business logic ใด ๆ ย้ายมาจาก `legacy-python/`
+Worker มี runtime สำหรับ claim, ต่ออายุ lease, retry และกู้งานที่ lease หมดอายุ
+โดย handler ของแต่ละ operation จะลงทะเบียนแยกตาม feature
 
 ## ติดตั้ง
 
@@ -29,6 +30,24 @@ npm install
 npm run start:dev -- api
 npm run start:dev -- worker
 npm run start:dev -- indexer
+```
+
+## Worker และ PostgreSQL
+
+ใช้ PostgreSQL ที่รัน Alembic ใน `legacy-python/` ถึง revision `0018_worker_attempt` แล้ว
+กำหนด `DATABASE_URL` เป็น `postgresql://...` และตั้ง `WORKER_LEASE_SECONDS` ได้ ค่าเริ่มต้นคือ 30 วินาที
+ค่าที่แก้จะมีผลเมื่อเริ่ม Worker ใหม่
+
+`WorkerModule.register(handlers)` รับ map จาก operation kind ไปยัง handler แบบ async
+handler เขียน DB ผ่าน connection ที่ได้รับเพื่อ commit ผลและ `outbox.sent_at` พร้อมกัน
+งานที่ล้มจะได้ retry พร้อม backoff และมี event `WORKER_RETRY` ใน `operation_event`
+งานที่ lease หมดอายุจะถูก claim ใหม่ได้ถ้าสถานะยังเป็น `PENDING` และไม่มีหลักฐานว่าเริ่มส่งธุรกรรม
+entry point ปกติต้องมี handler ของ feature ลงทะเบียนก่อนเริ่ม poll
+
+รันชุดทดสอบ Worker ด้วยฐาน PostgreSQL สำหรับทดสอบที่ migrate แล้ว
+
+```bash
+TEST_POSTGRES_URL='postgresql://USER:PASSWORD@localhost:5432/TEST_DB' npm run test:e2e:worker -- --runInBand
 ```
 
 ## Test

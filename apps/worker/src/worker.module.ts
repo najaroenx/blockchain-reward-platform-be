@@ -1,10 +1,28 @@
-import { Module } from '@nestjs/common';
-import { WorkerController } from './worker.controller';
+import { DynamicModule, Module } from '@nestjs/common';
+import { PostgresOutboxRepository } from './infrastructure/postgres-outbox.repository';
+import { HandlerRegistry } from './runtime/handler.registry';
+import { OperationHandler, OutboxRepository } from './runtime/outbox';
+import { WorkerSettings } from './runtime/settings';
 import { WorkerService } from './worker.service';
 
-@Module({
-  imports: [],
-  controllers: [WorkerController],
-  providers: [WorkerService],
-})
-export class WorkerModule {}
+@Module({})
+export class WorkerModule {
+  static register(
+    handlers: ReadonlyMap<string, OperationHandler>,
+    env: NodeJS.ProcessEnv = process.env,
+  ): DynamicModule {
+    const registry = new HandlerRegistry(handlers);
+    return {
+      module: WorkerModule,
+      providers: [
+        { provide: HandlerRegistry, useValue: registry },
+        {
+          provide: WorkerSettings,
+          useValue: WorkerSettings.fromEnvironment(env),
+        },
+        { provide: OutboxRepository, useClass: PostgresOutboxRepository },
+        WorkerService,
+      ],
+    };
+  }
+}
