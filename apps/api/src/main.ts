@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ApiModule } from './api.module';
@@ -20,4 +21,4 @@ async function bootstrap() {
   app.enableShutdownHooks();
   await app.listen(process.env.port ?? 3000);
 }
-bootstrap();
+void bootstrap();

@@ -1,0 +1,43 @@
+/** Unknown email, wrong password, or a disabled account — all answer identically. */
+export class InvalidCredentialsException extends Error {
+  constructor() {
+    super('อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+  }
+}
+
+export class AccountLockedException extends Error {
+  constructor() {
+    super('ลองใหม่อีกครั้งใน 15 นาที');
+  }
+}
+
+export class RefreshTokenInvalidException extends Error {
+  constructor() {
+    super('ไม่พบ token นี้');
+  }
+}
+
+export class RefreshTokenExpiredException extends Error {
+  constructor() {
+    super('เกิน 30 วัน');
+  }
+}
+
+export class RefreshTokenRevokedException extends Error {
+  constructor() {
+    super('ถูกเพิกถอนแล้ว');
+  }
+}
+
+/** The access token is missing, malformed, expired, or signed by an unknown key. */
+export class TokenVerificationErrorException extends Error {}
+
+/** A refresh token was presented twice. The whole family has been revoked. */
+export class SessionCompromisedException extends Error {
+  constructor(
+    public readonly familyId: string,
+    public readonly revokedCount: number,
+  ) {
+    super('session นี้ถูกยกเลิกเพื่อความปลอดภัย กรุณาเข้าสู่ระบบใหม่');
+  }
+}

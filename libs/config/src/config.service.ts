@@ -1,0 +1,39 @@
+import { Injectable } from '@nestjs/common';
+import { ApiEnv } from './env.schema';
+
+@Injectable()
+export class ConfigService {
+  constructor(private readonly env: ApiEnv) {}
+
+  get databaseUrl(): string {
+    return this.env.DATABASE_URL;
+  }
+
+  get logLevel(): ApiEnv['LOG_LEVEL'] {
+    return this.env.LOG_LEVEL;
+  }
+
+  get environment(): ApiEnv['APP_ENV'] {
+    return this.env.APP_ENV;
+  }
+
+  get host(): string {
+    return this.env.HOST;
+  }
+
+  get port(): number {
+    return this.env.PORT;
+  }
+
+  get authSigningKeyId(): string | undefined {
+    return this.env.AUTH_SIGNING_KEY_ID;
+  }
+
+  get authSigningKmsRegion(): string | undefined {
+    return this.env.AUTH_SIGNING_KMS_REGION;
+  }
+
+  get authSigningPrivateKeyPem(): string | undefined {
+    return this.env.AUTH_SIGNING_PRIVATE_KEY_PEM;
+  }
+}

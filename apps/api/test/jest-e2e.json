@@ -5,5 +5,13 @@
   "testRegex": ".e2e-spec.ts$",
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
+  },
+  "moduleNameMapper": {
+    "^@app/config$": "<rootDir>/../../../libs/config/src",
+    "^@app/config/(.*)$": "<rootDir>/../../../libs/config/src/$1",
+    "^@app/logging$": "<rootDir>/../../../libs/logging/src",
+    "^@app/logging/(.*)$": "<rootDir>/../../../libs/logging/src/$1",
+    "^@app/database$": "<rootDir>/../../../libs/database/src",
+    "^@app/database/(.*)$": "<rootDir>/../../../libs/database/src/$1"
   }
 }
