@@ -14,6 +14,7 @@ import { CouponTypeModule } from './coupon-types/coupon-type.module';
 import { CouponTypesModule } from './coupon-types/coupon-types.module';
 import { CouponsModule } from './coupons/coupons.module';
 import { CustomersModule } from './customers/customers.module';
+import { DepositsModule } from './deposits/deposits.module';
 import { HealthModule } from './health/health.module';
 import { IdempotencyModule } from './idempotency/idempotency.module';
 import { ListingsModule } from './listings/listings.module';
@@ -39,6 +40,7 @@ import { RequestIdMiddleware } from './common/http/request-id.middleware';
     CouponsModule,
     CouponTypeModule,
     CustomersModule,
+    DepositsModule,
     MerchantsModule,
     OperationsModule,
     PointBalancesModule,
