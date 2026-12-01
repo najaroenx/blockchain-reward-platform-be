@@ -18,6 +18,8 @@ import { IdempotencyModule } from './idempotency/idempotency.module';
 import { ListingsModule } from './listings/listings.module';
 import { MerchantsModule } from './merchants/merchants.module';
 import { OperationsModule } from './operations/operations.module';
+import { PointBalancesModule } from './point-balances/point-balances.module';
+import { PointTransfersModule } from './point-transfers/point-transfers.module';
 import { PointTypesModule } from './point-types/point-types.module';
 import { PurchasesModule } from './purchases/purchases.module';
 import { ErrorEnvelopeFilter } from './common/http/error-envelope.filter';
@@ -37,6 +39,8 @@ import { RequestIdMiddleware } from './common/http/request-id.middleware';
     CustomersModule,
     MerchantsModule,
     OperationsModule,
+    PointBalancesModule,
+    PointTransfersModule,
     PointTypesModule,
     PurchasesModule,
   ],
