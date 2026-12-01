@@ -11,6 +11,7 @@ import { LoggingModule } from '@app/logging';
 import { DatabaseModule } from '@app/database';
 import { AuthModule } from './auth/auth.module';
 import { CouponTypeModule } from './coupon-types/coupon-type.module';
+import { CouponTypesModule } from './coupon-types/coupon-types.module';
 import { CouponsModule } from './coupons/coupons.module';
 import { CustomersModule } from './customers/customers.module';
 import { HealthModule } from './health/health.module';
@@ -34,6 +35,7 @@ import { RequestIdMiddleware } from './common/http/request-id.middleware';
     ListingsModule,
     AuthModule,
     IdempotencyModule,
+    CouponTypesModule,
     CouponsModule,
     CouponTypeModule,
     CustomersModule,
