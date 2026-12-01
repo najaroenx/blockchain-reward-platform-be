@@ -12,11 +12,13 @@ import { DatabaseModule } from '@app/database';
 import { AuthModule } from './auth/auth.module';
 import { CouponTypeModule } from './coupon-types/coupon-type.module';
 import { CouponsModule } from './coupons/coupons.module';
+import { CustomersModule } from './customers/customers.module';
 import { HealthModule } from './health/health.module';
 import { IdempotencyModule } from './idempotency/idempotency.module';
 import { ListingsModule } from './listings/listings.module';
 import { MerchantsModule } from './merchants/merchants.module';
 import { OperationsModule } from './operations/operations.module';
+import { PurchasesModule } from './purchases/purchases.module';
 import { ErrorEnvelopeFilter } from './common/http/error-envelope.filter';
 import { RequestIdMiddleware } from './common/http/request-id.middleware';
 
@@ -31,8 +33,10 @@ import { RequestIdMiddleware } from './common/http/request-id.middleware';
     IdempotencyModule,
     CouponsModule,
     CouponTypeModule,
+    CustomersModule,
     MerchantsModule,
     OperationsModule,
+    PurchasesModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: ErrorEnvelopeFilter },

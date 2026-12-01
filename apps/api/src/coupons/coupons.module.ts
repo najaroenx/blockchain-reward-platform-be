@@ -1,10 +1,13 @@
 import { Module } from '@nestjs/common';
+import { RedeemCouponController } from './presentation/redeem-coupon.controller';
 
 /**
- * Empty on purpose — ported from legacy-python's coupons package skeleton
- * (domain/application/infrastructure/presentation all empty). Only exists
- * to give coupons a boundary in the dependency graph before any of its
- * layers are implemented.
+ * domain/application/infrastructure are still empty .gitkeep skeletons —
+ * only presentation has a (mocked) route so far, for FEAT-11 redeemCoupon.
+ * See redeem-coupon.controller.ts for the real on-chain shape this still
+ * needs to be reconciled with before wiring anything real.
  */
-@Module({})
+@Module({
+  controllers: [RedeemCouponController],
+})
 export class CouponsModule {}
