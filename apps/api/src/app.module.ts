@@ -15,6 +15,8 @@ import { CouponsModule } from './coupons/coupons.module';
 import { HealthModule } from './health/health.module';
 import { IdempotencyModule } from './idempotency/idempotency.module';
 import { ListingsModule } from './listings/listings.module';
+import { MerchantsModule } from './merchants/merchants.module';
+import { OperationsModule } from './operations/operations.module';
 import { ErrorEnvelopeFilter } from './common/http/error-envelope.filter';
 import { RequestIdMiddleware } from './common/http/request-id.middleware';
 
@@ -29,6 +31,8 @@ import { RequestIdMiddleware } from './common/http/request-id.middleware';
     IdempotencyModule,
     CouponsModule,
     CouponTypeModule,
+    MerchantsModule,
+    OperationsModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: ErrorEnvelopeFilter },

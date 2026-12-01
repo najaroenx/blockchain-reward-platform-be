@@ -9,6 +9,7 @@ import { CatalogUseCase } from './application/catalog.use-case';
 import { ListingNotFoundException } from './application/exceptions/listing-not-found.exception';
 import { ProjectionUnavailableException } from './application/exceptions/projection-unavailable.exception';
 import { SqlListingReader } from './infrastructure/sql-listing-reader';
+import { CreateListingController } from './presentation/create-listing.controller';
 import { ListingsController } from './presentation/listings.controller';
 
 registerException(
@@ -25,7 +26,7 @@ registerException(ListingNotFoundException, 404, 'listing_not_found');
       MarketplaceListingProjectionEntity,
     ]),
   ],
-  controllers: [ListingsController],
+  controllers: [ListingsController, CreateListingController],
   providers: [
     SqlListingReader,
     {
