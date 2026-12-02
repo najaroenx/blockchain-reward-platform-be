@@ -114,6 +114,29 @@ operation และ step จะเปลี่ยนเป็น `FINALIZED` พ
 TEST_INDEXER_POSTGRES_URL='postgresql://USER:PASSWORD@localhost:5432/TEST_DB' npm run test:e2e:indexer -- --runInBand
 ```
 
+## Replay Indexer projections
+
+รัน migration `1732600000022` แล้วใช้ `DATABASE_URL` ของ Indexer
+
+```bash
+npm run indexer:replay
+npm run indexer:replay -- --from-block 100 --to-block 200
+```
+
+ช่วงรวมบล็อกต้นและปลาย ค่าเริ่มต้นคือบล็อก 0 ถึง cursor ปัจจุบัน ช่วงที่เลือกใช้ระบุกลุ่ม projection
+ที่จะสร้างใหม่ จากนั้นอ่านประวัติของกลุ่มนั้นทั้งช่วงก่อนและหลังเพื่อคงยอดล่าสุด
+รองรับ `coupon_holding`, `point_balance`, `coupon_redemption` และตรวจหรือกู้ mapping
+ของการสร้างชนิดคูปองที่ยืนยันแล้ว ข้อมูลที่ replay มาจาก event ที่ apply แล้วใน canonical chain
+
+คำสั่งใช้ lock เดียวกับ Indexer ถ้ามี process ถือ lock อยู่จะจบด้วย exit code `75` และลองใหม่ได้
+ผลลัพธ์แสดงช่วง จำนวน event ที่ใช้สร้าง projection และจำนวน mapping ที่ตรวจหรือกู้
+
+ทดสอบ replay ด้วยฐาน PostgreSQL ทดสอบแยกที่ migrate แล้ว
+
+```bash
+TEST_INDEXER_REPLAY_POSTGRES_URL='postgresql://USER:PASSWORD@localhost:5432/TEST_DB' npm run test:e2e:indexer -- --runInBand replay
+```
+
 ## Test
 
 ```bash
