@@ -1,3 +1,4 @@
+import { id } from 'ethers';
 import { createServer, Server } from 'node:http';
 import { Pool } from 'pg';
 import hardhatCoupon = require('../src/decode/fixtures/hardhat-coupon-type-created.json');
@@ -11,6 +12,11 @@ const postgresSuite = databaseUrl ? describe : describe.skip;
 const hex = (value: number) => `0x${value.toString(16)}`;
 const hash = (value: number) => `0x${value.toString(16).padStart(64, '0')}`;
 const address = `0x${'1'.repeat(40)}`;
+const couponMintedTopics = [
+  id('CouponMinted(uint256,address,uint256)'),
+  hash(1),
+  `0x${'0'.repeat(24)}${address.slice(2)}`,
+];
 
 postgresSuite('Reader on PostgreSQL', () => {
   let pg: Pool;
@@ -64,6 +70,10 @@ postgresSuite('Reader on PostgreSQL', () => {
             data: number === 10 ? hardhatCoupon.data : '0x1234',
             removed: false,
           };
+          if (number === 13) {
+            first.topics = couponMintedTopics;
+            first.data = hash(1);
+          }
           result = duplicateConflict
             ? [first, { ...first, data: '0x123456' }]
             : number === 12
@@ -122,7 +132,7 @@ postgresSuite('Reader on PostgreSQL', () => {
     return rows[0];
   }
 
-  it('commits raw logs with the cursor, excludes concurrent readers and resumes safely', async () => {
+  it('commits raw logs and confirms a matching coupon operation once the Worker submits it', async () => {
     const reader = startReader();
     const other = startReader();
     await expect(reader.pollOnce()).rejects.toThrow(
@@ -208,10 +218,40 @@ postgresSuite('Reader on PostgreSQL', () => {
       events: '2',
     });
 
+    await pg.query(`
+      INSERT INTO merchant (id, name, status, activated_at)
+      VALUES ('projector-merchant', 'Projector Merchant', 'ACTIVE', now());
+      INSERT INTO coupon_type
+        (id, merchant_id, name, name_normalized, face_value, total_supply, starts_at, expires_at)
+      VALUES ('projector-coupon', 'projector-merchant', 'Hardhat Decoder Coupon',
+              'hardhat decoder coupon', '1', 10, now(), now() + interval '1 day');
+      INSERT INTO operation (id, actor_scope, kind, subject_id, payload)
+      VALUES ('projector-create', 'merchant:projector-merchant', 'COUPON_TYPE_CREATE',
+              'projector-coupon', '{}');
+    `);
+    await pg.query(
+      `INSERT INTO operation_step (id, operation_id, step_index, name, tx_hash, raw_tx)
+       VALUES ('projector-step', 'projector-create', 1, 'createCouponType', $1, decode('01', 'hex'))`,
+      [hash(110)],
+    );
+
     headChanged = false;
     const decoder = startReader('Coupon');
     expect(await decoder.pollOnce()).toBe(0);
     expect(await position()).toMatchObject({ last_block: '11', events: '2' });
+    const pending = await pg.query(
+      `SELECT applied_at, operation_id FROM chain_event WHERE tx_hash = $1`,
+      [hash(110)],
+    );
+    expect(pending.rows[0]).toEqual({ applied_at: null, operation_id: null });
+    await pg.query(`
+      BEGIN;
+      UPDATE operation_step SET status = 'SUBMITTED', submitted_at = now()
+       WHERE id = 'projector-step';
+      UPDATE operation SET status = 'SUBMITTED' WHERE id = 'projector-create';
+      COMMIT;
+    `);
+    expect(await decoder.pollOnce()).toBe(0);
     head = 12;
     expect(await decoder.pollOnce()).toBe(1);
     expect(await decoder.pollOnce()).toBe(0);
@@ -225,13 +265,99 @@ postgresSuite('Reader on PostgreSQL', () => {
         event_name: 'CouponTypeCreated',
         args: { typeId: '1', name: 'Hardhat Decoder Coupon' },
         decode_status: 'DECODED',
+        applied_at: expect.any(Date),
       },
-      { ...stored.rows[1], decode_status: 'UNKNOWN' },
+      {
+        ...stored.rows[1],
+        decode_status: 'UNKNOWN',
+        applied_at: expect.any(Date),
+      },
       {
         ...stored.rows[1],
         topics: hardhatCoupon.topics,
         decode_status: 'MALFORMED',
+        applied_at: expect.any(Date),
       },
     ]);
+
+    const projection = await pg.query(`
+      SELECT c.contract_address, c.chain_type_id, c.deployed_tx_hash, c.deployed_block,
+             t.status AS coupon_status, op.status AS op_status, s.status AS step_status,
+             s.confirmed_at, e.operation_id, e.applied_at
+      FROM coupon_type_chain c JOIN coupon_type t ON t.id = c.coupon_type_id
+      JOIN operation op ON op.subject_id = t.id
+      JOIN operation_step s ON s.operation_id = op.id
+      JOIN chain_event e ON e.tx_hash = s.tx_hash
+      WHERE t.id = 'projector-coupon'
+    `);
+    expect(projection.rows).toEqual([
+      {
+        contract_address: address,
+        chain_type_id: '1',
+        deployed_tx_hash: hash(110),
+        deployed_block: '10',
+        coupon_status: 'REQUESTED',
+        op_status: 'CONFIRMED',
+        step_status: 'CONFIRMED',
+        confirmed_at: new Date(1_800_000_010_000),
+        operation_id: 'projector-create',
+        applied_at: expect.any(Date),
+      },
+    ]);
+    const historySql = `SELECT to_status, actor, tx_hash
+                        FROM operation_event WHERE operation_id = 'projector-create'
+                        ORDER BY seq`;
+    const history = await pg.query(historySql);
+    expect(history.rows.map((row) => row.to_status)).toEqual([
+      'PENDING',
+      'SUBMITTED',
+      'CONFIRMED',
+    ]);
+    expect(history.rows[2]).toMatchObject({
+      actor: 'SYSTEM',
+      tx_hash: hash(110),
+    });
+
+    await pg.query('SELECT f_replay_projections()');
+    expect((await pg.query(historySql)).rows).toEqual(history.rows);
+    const replayed = await pg.query(
+      `SELECT chain_type_id, deployed_tx_hash FROM coupon_type_chain
+       WHERE coupon_type_id = 'projector-coupon'`,
+    );
+    expect(replayed.rows).toEqual([
+      { chain_type_id: '1', deployed_tx_hash: hash(110) },
+    ]);
+
+    await pg.query(`
+      INSERT INTO operation (id, actor_scope, kind, payload)
+      VALUES ('projector-issue', 'merchant:projector-merchant', 'COUPON_ISSUE', '{}');
+    `);
+    await pg.query(
+      `INSERT INTO operation_step (id, operation_id, step_index, name, tx_hash, raw_tx, status)
+       VALUES ('projector-issue-step', 'projector-issue', 1, 'mint', $1, decode('01', 'hex'), 'SUBMITTED')`,
+      [hash(113)],
+    );
+    await pg.query(
+      "UPDATE operation SET status = 'SUBMITTED' WHERE id = 'projector-issue'",
+    );
+    head = 13;
+    await expect(decoder.pollOnce()).rejects.toThrow(
+      'projector_unsupported_coupon_issue',
+    );
+    expect(await position()).toMatchObject({
+      last_block: '13',
+      events: '4',
+      lease_owner: null,
+    });
+    const unsupported = await pg.query(
+      `SELECT event_name, decode_status, applied_at, operation_id FROM chain_event WHERE tx_hash = $1`,
+      [hash(113)],
+    );
+    expect(unsupported.rows[0]).toEqual({
+      event_name: 'CouponMinted',
+      decode_status: 'DECODED',
+      applied_at: null,
+      operation_id: null,
+    });
   }, 15_000);
 });

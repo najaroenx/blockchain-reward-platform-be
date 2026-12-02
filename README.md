@@ -92,7 +92,15 @@ Indexer จะทยอยถอด raw log เดิมที่ยังไม
 เมื่อ restart จะอ่านต่อจากบล็อกถัดจาก cursor ที่ commit แล้ว หาก canonical hash เปลี่ยน
 ให้ตรวจ log `indexer_chain_changed` ซึ่งบอกว่า Reader หยุดขยับ cursor ที่ fork
 
-ชุดทดสอบ Reader ใช้ฐาน PostgreSQL ทดสอบใหม่ที่ migrate แล้ว
+เมื่อเปิด Decoder ให้รัน migration `1732600000020` เพื่อให้ Indexer เรียก SQL projector หลัง commit raw log
+Projector จับคู่ `CouponTypeCreated` กับ `operation_step.tx_hash` แล้วสร้าง `coupon_type_chain`
+พร้อมเปลี่ยน operation และ step จาก `SUBMITTED` เป็น `CONFIRMED` สถานะรายการคูปองยังเป็น `REQUESTED`
+ระหว่างรอ finality ตาม [Issue #167](https://github.com/najaroenx/blockchain-reward-platform/issues/167)
+
+หาก event จับคู่กับ kind ที่ยังไม่มี projector จะพบ `indexer_projector_rejected` พร้อมรหัสของ kind
+รอบการ apply จะ rollback และ raw log ยังอยู่ในฐานข้อมูล ให้ตรวจ kind ที่ระบุก่อนดำเนินการต่อ
+
+ชุดทดสอบ Reader และ Projector ใช้ฐาน PostgreSQL ทดสอบใหม่ที่ migrate แล้ว
 
 ```bash
 TEST_INDEXER_POSTGRES_URL='postgresql://USER:PASSWORD@localhost:5432/TEST_DB' npm run test:e2e:indexer -- --runInBand

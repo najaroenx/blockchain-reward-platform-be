@@ -6,6 +6,7 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { setTimeout as wait } from 'node:timers/promises';
+import { applyDecodedEvents, ProjectorRejected } from '../projector/registry';
 import { ChainChanged, ChainReader } from './chain-reader';
 import { IndexerLease } from './lease';
 import { appendBlocks, BlockWithLogs } from './reader.store';
@@ -86,13 +87,19 @@ export class ReaderService
         address: this.settings.INDEXER_CONTRACT_ADDRESS,
         abi: this.settings.INDEXER_CONTRACT_ABI,
       });
-      if (!batch.length) return 0;
-      this.logger.log({
-        event: 'indexer_batch_committed',
-        fromBlock: first,
-        toBlock: end,
-        events: batch.reduce((total, { logs }) => total + logs.length, 0),
-      });
+      if (batch.length) {
+        this.logger.log({
+          event: 'indexer_batch_committed',
+          fromBlock: first,
+          toBlock: end,
+          events: batch.reduce((total, { logs }) => total + logs.length, 0),
+        });
+      }
+      if (this.settings.INDEXER_CONTRACT_ABI) {
+        const applied = await applyDecodedEvents(client, this.lease.owner);
+        if (applied)
+          this.logger.log({ event: 'indexer_events_projected', applied });
+      }
       return batch.length;
     });
     return count ?? 0;
@@ -105,14 +112,21 @@ export class ReaderService
         await this.pollOnce();
       } catch (error: unknown) {
         if (signal.aborted) return;
-        this.logger.warn({
-          event:
-            error instanceof ChainChanged
-              ? 'indexer_chain_changed'
-              : 'indexer_poll_failed',
-          errorType:
-            error instanceof Error ? error.constructor.name : 'UnknownError',
-        });
+        if (error instanceof ProjectorRejected) {
+          this.logger.warn({
+            event: 'indexer_projector_rejected',
+            reason: error.reason,
+          });
+        } else {
+          this.logger.warn({
+            event:
+              error instanceof ChainChanged
+                ? 'indexer_chain_changed'
+                : 'indexer_poll_failed',
+            errorType:
+              error instanceof Error ? error.constructor.name : 'UnknownError',
+          });
+        }
       }
       await wait(this.settings.INDEXER_POLL_MS, undefined, { signal }).catch(
         (error: unknown) => {
