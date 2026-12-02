@@ -2,6 +2,7 @@ import { id } from 'ethers';
 import { createServer, Server } from 'node:http';
 import { Pool } from 'pg';
 import hardhatCoupon = require('../src/decode/fixtures/hardhat-coupon-type-created.json');
+import { FinalityService } from '../src/finality/finality.service';
 import { ChainChanged, ChainReader } from '../src/reader/chain-reader';
 import { IndexerLease, indexerTransaction } from '../src/reader/lease';
 import { ReaderService } from '../src/reader/reader.service';
@@ -119,7 +120,12 @@ postgresSuite('Reader on PostgreSQL', () => {
     });
     const lease = new IndexerLease(settings);
     leases.push(lease);
-    return new ReaderService(new ChainReader(settings), lease, settings);
+    return new ReaderService(
+      new ChainReader(settings),
+      lease,
+      settings,
+      new FinalityService(),
+    );
   }
 
   async function position() {
@@ -132,7 +138,7 @@ postgresSuite('Reader on PostgreSQL', () => {
     return rows[0];
   }
 
-  it('commits raw logs and confirms a matching coupon operation once the Worker submits it', async () => {
+  it('commits logs and publishes a matching coupon after the configured confirmation depth', async () => {
     const reader = startReader();
     const other = startReader();
     await expect(reader.pollOnce()).rejects.toThrow(
@@ -327,6 +333,79 @@ postgresSuite('Reader on PostgreSQL', () => {
     expect(replayed.rows).toEqual([
       { chain_type_id: '1', deployed_tx_hash: hash(110) },
     ]);
+
+    async function finalityState() {
+      const { rows } = await pg.query(`
+        SELECT t.status AS coupon_status, t.live_at, op.status AS op_status,
+          op.finalized_at AS op_finalized_at, s.status AS step_status,
+          s.finalized_at AS step_finalized_at, e.finalized_at AS event_finalized_at
+        FROM coupon_type t JOIN operation op ON op.subject_id = t.id
+        JOIN operation_step s ON s.operation_id = op.id
+        JOIN chain_event e ON e.tx_hash = s.tx_hash
+        WHERE t.id = 'projector-coupon'
+      `);
+      return rows[0];
+    }
+
+    const waiting = {
+      coupon_status: 'REQUESTED',
+      live_at: null,
+      op_status: 'CONFIRMED',
+      op_finalized_at: null,
+      step_status: 'CONFIRMED',
+      step_finalized_at: null,
+      event_finalized_at: null,
+    };
+    expect(await finalityState()).toEqual(waiting);
+    await expect(
+      pg.query(
+        "UPDATE chain_event SET finalized_at = now() WHERE operation_id = 'projector-create'",
+      ),
+    ).rejects.toMatchObject({
+      constraint: 'trg_event_finality_requires_policy',
+    });
+
+    await pg.query(`
+      INSERT INTO finality_config (id, depth_blocks, effective_from) VALUES
+        ('initial', 3, now() - interval '2 days'),
+        ('future', 1, now() + interval '1 day')
+    `);
+    expect(await decoder.pollOnce()).toBe(0);
+    expect(await finalityState()).toEqual(waiting);
+
+    // Cursor is at block 12 and the creation event is at block 10.
+    await pg.query(`
+      INSERT INTO finality_config (id, depth_blocks, effective_from)
+      VALUES ('active', 2, now() - interval '1 day')
+    `);
+    expect(await decoder.pollOnce()).toBe(0);
+    const final = await finalityState();
+    expect(final).toEqual({
+      coupon_status: 'LIVE',
+      live_at: expect.any(Date),
+      op_status: 'FINALIZED',
+      op_finalized_at: final.live_at,
+      step_status: 'FINALIZED',
+      step_finalized_at: final.live_at,
+      event_finalized_at: final.live_at,
+    });
+    expect((await pg.query(historySql)).rows).toEqual([
+      ...history.rows,
+      { to_status: 'FINALIZED', actor: 'SYSTEM', tx_hash: hash(110) },
+    ]);
+    await expect(
+      pg.query(
+        "UPDATE chain_event SET orphaned_at = now() WHERE operation_id = 'projector-create'",
+      ),
+    ).rejects.toMatchObject({ constraint: 'trg_final_not_orphanable' });
+
+    await pg.query(`
+      INSERT INTO finality_config (id, depth_blocks, effective_from)
+      VALUES ('increased', 20, now() - interval '1 hour')
+    `);
+    expect(await decoder.pollOnce()).toBe(0);
+    expect(await finalityState()).toEqual(final);
+    expect((await pg.query(historySql)).rows).toHaveLength(4);
 
     await pg.query(`
       INSERT INTO operation (id, actor_scope, kind, payload)

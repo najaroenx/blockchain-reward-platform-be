@@ -10,6 +10,7 @@ import { AppConfigModule } from '@app/config';
 import { LoggingModule } from '@app/logging';
 import { DatabaseModule } from '@app/database';
 import { AuthModule } from './auth/auth.module';
+import { CouponTypeModule } from './coupon-types/coupon-type.module';
 import { CouponsModule } from './coupons/coupons.module';
 import { HealthModule } from './health/health.module';
 import { IdempotencyModule } from './idempotency/idempotency.module';
@@ -27,6 +28,7 @@ import { RequestIdMiddleware } from './common/http/request-id.middleware';
     AuthModule,
     IdempotencyModule,
     CouponsModule,
+    CouponTypeModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: ErrorEnvelopeFilter },

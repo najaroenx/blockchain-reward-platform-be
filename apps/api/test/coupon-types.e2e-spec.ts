@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 import * as request from 'supertest';
-import { ApiModule } from '../src/api.module';
+import { AppModule } from '../src/app.module';
 import { formatThaiDate } from '../src/coupon-types/coupon-type.dto';
 
 const databaseUrl = process.env.TEST_COUPON_POSTGRES_URL;
@@ -50,6 +50,12 @@ postgresSuite('Coupon type admission over HTTP and PostgreSQL', () => {
     const publicKeyFile = join(keyDirectory, 'public.pem');
     await writeFile(publicKeyFile, keys.publicKey);
     process.env.DATABASE_URL = databaseUrl;
+    process.env.APP_ENV = 'test';
+    process.env.AUTH_SIGNING_PRIVATE_KEY_PEM = generateKeyPairSync('ec', {
+      namedCurve: 'P-256',
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    }).privateKey;
     process.env.COUPON_JWT_PUBLIC_KEY_FILE = publicKeyFile;
     process.env.COUPON_JWT_ISSUER = issuer;
     process.env.COUPON_JWT_AUDIENCE = audience;
@@ -60,7 +66,7 @@ postgresSuite('Coupon type admission over HTTP and PostgreSQL', () => {
       seedMerchant(true),
     ]);
     const module = await Test.createTestingModule({
-      imports: [ApiModule],
+      imports: [AppModule],
     }).compile();
     app = module.createNestApplication({ logger: false });
     await app.init();

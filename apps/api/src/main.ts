@@ -1,10 +1,12 @@
 import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { ApiModule } from './api.module';
+import { ConfigService } from '@app/config';
+import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(ApiModule);
+  const app = await NestFactory.create(AppModule);
+  const config = app.get(ConfigService);
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Blockchain Reward Platform API')
     .setVersion('0.0.1')
@@ -19,6 +21,6 @@ async function bootstrap() {
     },
   );
   app.enableShutdownHooks();
-  await app.listen(process.env.port ?? 3000);
+  await app.listen(config.port, config.host);
 }
 void bootstrap();

@@ -1,4 +1,5 @@
 import { DynamicModule, Module } from '@nestjs/common';
+import { FinalityService } from '../finality/finality.service';
 import { ChainReader } from './chain-reader';
 import { IndexerLease } from './lease';
 import { ReaderService } from './reader.service';
@@ -14,6 +15,7 @@ export class ReaderModule {
         ChainReader,
         IndexerLease,
         ReaderService,
+        FinalityService,
       ],
     };
   }
