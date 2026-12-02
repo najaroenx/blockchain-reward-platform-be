@@ -49,7 +49,7 @@ npm run start:dev -- indexer
 
 ## Worker และ PostgreSQL
 
-ใช้ PostgreSQL ที่รัน Alembic ใน `legacy-python/` ถึง revision `0018_worker_attempt` แล้ว
+ใช้ PostgreSQL ที่รัน TypeORM ถึง migration `1732600000018-WorkerAttempt` แล้ว
 กำหนด `DATABASE_URL` เป็น `postgresql://...` และตั้ง `WORKER_LEASE_SECONDS` ได้ ค่าเริ่มต้นคือ 30 วินาที
 ค่าที่แก้จะมีผลเมื่อเริ่ม Worker ใหม่
 
@@ -57,7 +57,19 @@ npm run start:dev -- indexer
 handler เขียน DB ผ่าน connection ที่ได้รับเพื่อ commit ผลและ `outbox.sent_at` พร้อมกัน
 งานที่ล้มจะได้ retry พร้อม backoff และมี event `WORKER_RETRY` ใน `operation_event`
 งานที่ lease หมดอายุจะถูก claim ใหม่ได้ถ้าสถานะยังเป็น `PENDING` และไม่มีหลักฐานว่าเริ่มส่งธุรกรรม
-entry point ปกติต้องมี handler ของ feature ลงทะเบียนก่อนเริ่ม poll
+entry point ลงทะเบียน `COUPON_TYPE_CREATE` สำหรับงานจาก `POST /v1/coupon-types`
+
+ตั้ง `RPC_URL`, `CHAIN_ID`, `COUPON_CONTRACT_ADDRESS` และ `COUPON_CONTRACT_RUNTIME_HASH`
+ให้ตรงกับ deployment ที่ตรวจสอบแล้ว Worker ตรวจ chain ID, runtime bytecode และ `owner()` ตอนเริ่มรัน
+เพิ่ม signer ที่มี address ตรงกับ `owner()` และตั้ง `signer.key_ref` เป็น KMS key ID หรือ ARN ของ
+secp256k1 signing key กำหนด `KMS_REGION` ให้ Worker สำหรับ chain local (`1337` หรือ `31337`)
+ใช้ `COUPON_WORKER_LOCAL_PRIVATE_KEY` จาก environment ของเครื่องทดสอบได้ โดยเพิ่ม signer address
+ของบัญชีทดสอบในตาราง `signer` ด้วย
+
+Worker อ่าน `name`, `starts_at` และ `expires_at` จากรายการที่ API บันทึกไว้ แล้ว commit nonce,
+`raw_tx` และ `tx_hash` พร้อม outbox acknowledgement ตัวส่งธุรกรรมอ่าน `raw_tx` หลัง commit
+และใช้ bytes เดิมเมื่อ retry เมื่อ RPC รับธุรกรรม `operation` และ `operation_step` เป็น `SUBMITTED`
+Indexer ใช้ `CouponTypeCreated` เพื่อยืนยัน operation แล้วเลื่อนชนิดคูปองเป็น `LIVE` เมื่อครบ finality
 
 รันชุดทดสอบ Worker ด้วยฐาน PostgreSQL สำหรับทดสอบที่ migrate แล้ว
 

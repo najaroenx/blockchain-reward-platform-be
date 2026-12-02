@@ -8,6 +8,7 @@ import {
   OutboxRepository,
 } from '../runtime/outbox';
 import { WorkerSettings } from '../runtime/settings';
+import { postgresTransaction } from './postgres-transaction';
 
 const candidateSql = `
   SELECT q.id AS outbox_id, q.operation_id, q.topic, q.payload, o.kind
@@ -209,25 +210,7 @@ export class PostgresOutboxRepository
     return result.rows[0]?.ready === true;
   }
 
-  private async transaction<T>(
-    work: (client: PoolClient) => Promise<T>,
-  ): Promise<T> {
-    const client = await this.pool.connect();
-    let discard = false;
-    try {
-      await client.query('BEGIN');
-      const result = await work(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (error) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        discard = true;
-      }
-      throw error;
-    } finally {
-      client.release(discard);
-    }
+  private transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+    return postgresTransaction(this.pool, work);
   }
 }
