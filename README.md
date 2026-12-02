@@ -74,13 +74,21 @@ TEST_POSTGRES_URL='postgresql://USER:PASSWORD@localhost:5432/TEST_DB' npm run te
 | `DATABASE_URL` | PostgreSQL ของ Indexer |
 | `RPC_URL`, `CHAIN_ID` | RPC และ chain ID ของ deployment |
 | `INDEXER_CONTRACT_ADDRESS` | address ของ contract ที่จะอ่าน log |
+| `INDEXER_CONTRACT_ABI` | ABI ของ deployment ใช้ `Coupon`, `Marketplace`, `MarketplaceUpgradeable`, `THB` หรือ `Vault` |
 | `INDEXER_START_BLOCK`, `INDEXER_START_BLOCK_HASH` | block เริ่มอ่านและ canonical hash จาก deployment record |
 | `INDEXER_BATCH_SIZE` | จำนวนบล็อกต่อ transaction ค่าเริ่มต้น 5 |
 | `INDEXER_LEASE_SECONDS` | อายุ lease ค่าเริ่มต้น 30 วินาที |
 | `INDEXER_POLL_MS` | เวลารอระหว่างรอบ ค่าเริ่มต้น 1,000 มิลลิวินาที |
 
 รัน `npm run start:dev -- indexer` จากโฟลเดอร์ repo กำหนด `PORT` หากรัน API
-บนเครื่องเดียวกัน Reader เก็บ raw log เป็น `UNKNOWN` และบันทึกพร้อม cursor ใน transaction เดียว
+บนเครื่องเดียวกัน Indexer เก็บ topics และ data พร้อมผล decode และ cursor ใน transaction เดียว
+ผล decode เป็น `DECODED` เมื่อพบ ABI และอ่าน args ได้, `UNKNOWN` เมื่อไม่รู้จัก topic,
+และ `MALFORMED` เมื่อ topic ตรงกับ ABI แต่ถอด args ไม่ได้ ค่า integer ใน args เป็น string ฐานสิบ
+event `CouponRedeemed` ของ Marketplace ใช้ชื่อ `MarketplaceCouponRedeemed` ในฐานข้อมูล
+
+หากเว้น `INDEXER_CONTRACT_ABI` จะเก็บ raw log เป็น `UNPROCESSED` เมื่อตั้งค่า ABI แล้ว restart
+Indexer จะทยอยถอด raw log เดิมที่ยังไม่ถูก apply และไม่ถูก orphan โดยใช้ cursor เดิม
+
 เมื่อ restart จะอ่านต่อจากบล็อกถัดจาก cursor ที่ commit แล้ว หาก canonical hash เปลี่ยน
 ให้ตรวจ log `indexer_chain_changed` ซึ่งบอกว่า Reader หยุดขยับ cursor ที่ fork
 
