@@ -206,6 +206,9 @@ SELECT 'acc_cc_' || g, 'acc_ct_1', pg_temp.h('CODE-' || g), pg_temp.h('acc_cc_' 
 INSERT INTO coupon_code (id, coupon_type_id, code_hash, code_ref, state)
 VALUES ('acc_cc_x', 'acc_ct_2', pg_temp.h('CODE-X'), pg_temp.h('acc_cc_x'), 'ISSUED');
 
+-- The suite supplies its own effective policy history inside the test transaction.
+DELETE FROM finality_config
+ WHERE id = 'fin_v1' AND note = 'Reward Platform FEAT-14 reference (1732600000024)';
 INSERT INTO finality_config (id, depth_blocks, effective_from, note) VALUES
   ('acc_fin_v1', 12, now() - interval '30 days', 'ค่าตั้งต้น · ยังไม่ยืนยันกับทีม chain'),
   ('acc_fin_v2',  6, now() + interval '30 days', 'ลดลงในอนาคตถ้า chain นิ่งพอ');

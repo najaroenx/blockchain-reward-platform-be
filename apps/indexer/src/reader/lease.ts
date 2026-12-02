@@ -26,6 +26,15 @@ export interface IndexerCursor {
 
 export class IndexerLeaseLost extends Error {}
 
+export async function assertIndexerLease(client: PoolClient, owner: string) {
+  const active = await client.query(
+    `SELECT 1 FROM indexer_cursor WHERE id = 'main'
+     AND lease_owner = $1 AND lease_until > clock_timestamp()`,
+    [owner],
+  );
+  if (active.rowCount !== 1) throw new IndexerLeaseLost();
+}
+
 export async function indexerTransaction<T>(
   client: PoolClient,
   owner: string,

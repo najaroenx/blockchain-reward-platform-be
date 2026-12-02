@@ -6,6 +6,7 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { setTimeout as wait } from 'node:timers/promises';
+import { FinalityService } from '../finality/finality.service';
 import { applyDecodedEvents, ProjectorRejected } from '../projector/registry';
 import { ChainChanged, ChainReader } from './chain-reader';
 import { IndexerLease } from './lease';
@@ -25,6 +26,7 @@ export class ReaderService
     private readonly chain: ChainReader,
     private readonly lease: IndexerLease,
     @Inject(INDEXER_SETTINGS) private readonly settings: IndexerSettings,
+    private readonly finality: FinalityService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -99,6 +101,16 @@ export class ReaderService
         const applied = await applyDecodedEvents(client, this.lease.owner);
         if (applied)
           this.logger.log({ event: 'indexer_events_projected', applied });
+        const finalized = await this.finality.finalize(
+          client,
+          this.lease.owner,
+        );
+        if (finalized.events || finalized.operations) {
+          this.logger.log({
+            event: 'indexer_finality_committed',
+            ...finalized,
+          });
+        }
       }
       return batch.length;
     });
