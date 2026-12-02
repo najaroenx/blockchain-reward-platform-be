@@ -412,7 +412,7 @@ postgresSuite('Reader on PostgreSQL', () => {
 
     await pg.query(`
       INSERT INTO operation (id, actor_scope, kind, payload)
-      VALUES ('projector-issue', 'merchant:projector-merchant', 'COUPON_ISSUE', '{}');
+      VALUES ('projector-issue', 'merchant:projector-merchant', 'MERCHANT_PROVISION', '{}');
     `);
     await pg.query(
       `INSERT INTO operation_step (id, operation_id, step_index, name, tx_hash, raw_tx, status)
@@ -424,7 +424,7 @@ postgresSuite('Reader on PostgreSQL', () => {
     );
     head = 13;
     await expect(decoder.pollOnce()).rejects.toThrow(
-      'projector_unsupported_coupon_issue',
+      'projector_unsupported_merchant_provision',
     );
     expect(await position()).toMatchObject({
       last_block: '13',

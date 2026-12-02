@@ -102,6 +102,11 @@ Reader จะหยุดอ่านต่อแม้ restart ตรวจ log
 Projector จับคู่ `CouponTypeCreated` กับ `operation_step.tx_hash` แล้วสร้าง `coupon_type_chain`
 พร้อมเปลี่ยน operation และ step จาก `SUBMITTED` เป็น `CONFIRMED`
 
+Migration `1732600000025` เพิ่ม Projector สำหรับ `COUPON_ISSUE` เมื่อมี issue batch และ mint steps ที่บันทึกไว้
+Indexer ตรวจชนิดคูปอง จำนวน และ wallet สถานะ `LIVE` ของร้านจาก `CouponMinted` แล้วเพิ่ม holding
+หนึ่งครั้งต่อ step operation เป็น `CONFIRMED` เมื่อครบทุก step ส่วน API ออกรหัสและ Worker สำหรับส่ง mint
+อยู่ในงาน feature [Issue #234](https://github.com/najaroenx/blockchain-reward-platform/issues/234)
+
 รัน TypeORM migrations ก่อนเปิด Finality หากตาราง `finality_config` ว่าง migration `1732600000024`
 จะเพิ่ม policy `fin_v1` ที่ `depth_blocks = 12` ตามค่าอ้างอิงของ Reward Platform และเริ่มมีผลเมื่อรัน migration
 [FEAT-14](https://github.com/najaroenx/blockchain-reward-platform/blob/3e48b92668eb0793c6b832a1700d8bc7f0dc4403/reference/feat-14/README.md)
