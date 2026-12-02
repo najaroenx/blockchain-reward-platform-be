@@ -89,8 +89,14 @@ event `CouponRedeemed` ของ Marketplace ใช้ชื่อ `MarketplaceC
 หากเว้น `INDEXER_CONTRACT_ABI` จะเก็บ raw log เป็น `UNPROCESSED` เมื่อตั้งค่า ABI แล้ว restart
 Indexer จะทยอยถอด raw log เดิมที่ยังไม่ถูก apply และไม่ถูก orphan โดยใช้ cursor เดิม
 
-เมื่อ restart จะอ่านต่อจากบล็อกถัดจาก cursor ที่ commit แล้ว หาก canonical hash เปลี่ยน
-ให้ตรวจ log `indexer_chain_changed` ซึ่งบอกว่า Reader หยุดขยับ cursor ที่ fork
+เมื่อ restart จะอ่านต่อจาก cursor ที่ commit แล้ว หลังรัน migration `1732600000023` Reader จะค้นหา
+บล็อกสุดท้ายที่ hash ตรงกันเมื่อพบ fork ถ้าย้อนได้ จะเก็บบล็อกและ event เดิมเป็น orphan,
+เลื่อน operation ที่กระทบเป็น `ORPHANED` และสร้าง projection คืนจากสายที่ยังใช้ได้
+เมื่อธุรกรรมสร้างชนิดคูปองเดิมกลับมาอยู่ในบล็อกใหม่ Indexer จะยืนยัน operation ได้อีกครั้ง
+
+ถ้า fork เกิน finality depth, กระทบข้อมูล final, ข้าม deployment anchor หรือยังไม่มี policy ที่มีผล
+Indexer จะบันทึก `MANUAL_REVIEW` ใน `reorg_log` และผูกกับ `indexer_cursor.review_reorg_id`
+Reader จะหยุดอ่านต่อแม้ restart ตรวจ log `indexer_reorg` เพื่อดูผลและรหัสรายการ reorg
 
 เมื่อเปิด Decoder ให้รัน migration `1732600000020` เพื่อให้ Indexer เรียก SQL projector หลัง commit raw log
 Projector จับคู่ `CouponTypeCreated` กับ `operation_step.tx_hash` แล้วสร้าง `coupon_type_chain`
@@ -132,6 +138,12 @@ npm run indexer:replay -- --from-block 100 --to-block 200
 
 ```bash
 TEST_INDEXER_REPLAY_POSTGRES_URL='postgresql://USER:PASSWORD@localhost:5432/TEST_DB' npm run test:e2e:indexer -- --runInBand replay
+```
+
+ทดสอบ reorg ด้วยฐาน PostgreSQL ทดสอบแยกที่ migrate แล้ว
+
+```bash
+TEST_INDEXER_REORG_POSTGRES_URL='postgresql://USER:PASSWORD@localhost:5432/TEST_DB' npm run test:e2e:indexer -- --runInBand reorg
 ```
 
 ## Test

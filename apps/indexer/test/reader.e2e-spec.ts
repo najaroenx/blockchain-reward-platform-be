@@ -3,7 +3,7 @@ import { createServer, Server } from 'node:http';
 import { Pool } from 'pg';
 import hardhatCoupon = require('../src/decode/fixtures/hardhat-coupon-type-created.json');
 import { FinalityService } from '../src/finality/finality.service';
-import { ChainChanged, ChainReader } from '../src/reader/chain-reader';
+import { ChainReader } from '../src/reader/chain-reader';
 import { IndexerLease, indexerTransaction } from '../src/reader/lease';
 import { ReaderService } from '../src/reader/reader.service';
 import { indexerSettings } from '../src/reader/settings';
@@ -24,7 +24,6 @@ postgresSuite('Reader on PostgreSQL', () => {
   let server: Server;
   let rpcUrl: string;
   let head = 10;
-  let headChanged = false;
   let duplicateConflict = true;
   let waitForLogs: Promise<void> | undefined;
   let fetchingLogs: (() => void) | undefined;
@@ -50,7 +49,7 @@ postgresSuite('Reader on PostgreSQL', () => {
           const number = Number(params[0]);
           result = {
             number: hex(number),
-            hash: hash(number === 11 && headChanged ? 12 : number),
+            hash: hash(number),
             parentHash: hash(number - 1),
             timestamp: hex(1_800_000_000 + number),
             transactions: [hash(100 + number)],
@@ -214,8 +213,8 @@ postgresSuite('Reader on PostgreSQL', () => {
         applied_at: null,
       })),
     );
-    headChanged = true;
-    await expect(restarted.pollOnce()).rejects.toBeInstanceOf(ChainChanged);
+    head = 10;
+    expect(await restarted.pollOnce()).toBe(0);
     expect(await position()).toEqual({
       last_block: '11',
       last_block_hash: hash(11),
@@ -241,7 +240,7 @@ postgresSuite('Reader on PostgreSQL', () => {
       [hash(110)],
     );
 
-    headChanged = false;
+    head = 11;
     const decoder = startReader('Coupon');
     expect(await decoder.pollOnce()).toBe(0);
     expect(await position()).toMatchObject({ last_block: '11', events: '2' });

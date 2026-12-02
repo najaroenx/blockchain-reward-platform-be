@@ -17,6 +17,7 @@ const cursorRow = z.object({
     .pipe(z.number().int().nonnegative()),
   last_block_hash: hash.nullable(),
   contract_address: address.nullable(),
+  review_reorg_id: z.string().nullable(),
 });
 
 export interface IndexerCursor {
@@ -136,9 +137,10 @@ export class IndexerLease implements OnApplicationShutdown {
         [contract],
       );
       const state = await client.query(
-        "SELECT last_block::text, last_block_hash, contract_address FROM indexer_cursor WHERE id = 'main' FOR UPDATE",
+        "SELECT last_block::text, last_block_hash, contract_address, review_reorg_id FROM indexer_cursor WHERE id = 'main' FOR UPDATE",
       );
       const row = cursorRow.parse(state.rows[0]);
+      if (row.review_reorg_id !== null) return undefined;
       if (
         row.contract_address !== contract &&
         (row.contract_address !== null || row.last_block > 0)

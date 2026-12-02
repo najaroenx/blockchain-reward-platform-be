@@ -50,9 +50,11 @@ export async function appendBlocks(
                                     address, topic0, topics, data, block_timestamp,
                                     event_name, args, decode_status)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8::json,$9,$10,$11,$12::json,$13)
-           ON CONFLICT (tx_hash, log_index) DO NOTHING`,
+           ON CONFLICT (tx_hash, log_index) WHERE orphaned_at IS NULL DO NOTHING`,
           [
-            `ce_${log.transactionHash.slice(2)}_${log.logIndex}`,
+            `ce_${block.hash.slice(2)}_${log.transactionHash.slice(2)}_${
+              log.logIndex
+            }`,
             block.number,
             block.hash,
             log.transactionHash,
