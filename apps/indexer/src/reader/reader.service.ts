@@ -1,0 +1,118 @@
+import {
+  BeforeApplicationShutdown,
+  Inject,
+  Injectable,
+  Logger,
+  OnApplicationBootstrap,
+} from '@nestjs/common';
+import { setTimeout as wait } from 'node:timers/promises';
+import { ChainChanged, ChainReader } from './chain-reader';
+import { IndexerLease } from './lease';
+import { appendBlocks, BlockWithLogs } from './reader.store';
+import { INDEXER_SETTINGS, IndexerSettings } from './settings';
+
+@Injectable()
+export class ReaderService
+  implements OnApplicationBootstrap, BeforeApplicationShutdown
+{
+  private readonly logger = new Logger(ReaderService.name);
+  private readonly shutdown = new AbortController();
+  private running: Promise<void> | undefined;
+  private deploymentVerified = false;
+
+  constructor(
+    private readonly chain: ChainReader,
+    private readonly lease: IndexerLease,
+    @Inject(INDEXER_SETTINGS) private readonly settings: IndexerSettings,
+  ) {}
+
+  onApplicationBootstrap(): void {
+    this.running = this.run();
+  }
+
+  async beforeApplicationShutdown(): Promise<void> {
+    this.shutdown.abort();
+    await this.running;
+  }
+
+  async pollOnce(): Promise<number> {
+    const count = await this.lease.withCursor(async (client, cursor) => {
+      const signal = AbortSignal.any([
+        this.shutdown.signal,
+        AbortSignal.timeout(
+          this.settings.INDEXER_LEASE_SECONDS * 1_000 - 1_000,
+        ),
+      ]);
+      if (!this.deploymentVerified) {
+        await this.chain.assertDeployment(signal);
+        this.deploymentVerified = true;
+      }
+      const head = await this.chain.head(signal);
+      if (
+        cursor.hash &&
+        (await this.chain.block(cursor.block, signal)).hash !== cursor.hash
+      ) {
+        throw new ChainChanged('Stored cursor is no longer canonical');
+      }
+      const first = Math.max(
+        this.settings.INDEXER_START_BLOCK,
+        cursor.block + 1,
+      );
+      const end = Math.min(head, first + this.settings.INDEXER_BATCH_SIZE - 1);
+      if (first > end) return 0;
+      let parent = cursor.hash;
+      const batch: BlockWithLogs[] = [];
+      for (let number = first; number <= end; number++) {
+        const block = await this.chain.block(number, signal);
+        if (
+          (parent !== null && block.parentHash !== parent) ||
+          (number === this.settings.INDEXER_START_BLOCK &&
+            block.hash !== this.settings.INDEXER_START_BLOCK_HASH)
+        ) {
+          throw new ChainChanged(
+            'Fetched blocks do not continue the verified chain',
+          );
+        }
+        const logs = await this.chain.logs(block, signal);
+        batch.push({ block, logs });
+        parent = block.hash;
+      }
+      if ((await this.chain.block(end, signal)).hash !== parent) {
+        throw new ChainChanged('Chain changed while fetching the batch');
+      }
+      await appendBlocks(client, this.lease.owner, cursor, batch);
+      this.logger.log({
+        event: 'indexer_batch_committed',
+        fromBlock: first,
+        toBlock: end,
+        events: batch.reduce((total, { logs }) => total + logs.length, 0),
+      });
+      return batch.length;
+    });
+    return count ?? 0;
+  }
+
+  private async run(): Promise<void> {
+    const signal = this.shutdown.signal;
+    while (!signal.aborted) {
+      try {
+        await this.pollOnce();
+      } catch (error: unknown) {
+        if (signal.aborted) return;
+        this.logger.warn({
+          event:
+            error instanceof ChainChanged
+              ? 'indexer_chain_changed'
+              : 'indexer_poll_failed',
+          errorType:
+            error instanceof Error ? error.constructor.name : 'UnknownError',
+        });
+      }
+      await wait(this.settings.INDEXER_POLL_MS, undefined, { signal }).catch(
+        (error: unknown) => {
+          if (!signal.aborted) throw error;
+        },
+      );
+    }
+  }
+}
