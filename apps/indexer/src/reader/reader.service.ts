@@ -59,7 +59,6 @@ export class ReaderService
         cursor.block + 1,
       );
       const end = Math.min(head, first + this.settings.INDEXER_BATCH_SIZE - 1);
-      if (first > end) return 0;
       let parent = cursor.hash;
       const batch: BlockWithLogs[] = [];
       for (let number = first; number <= end; number++) {
@@ -77,10 +76,17 @@ export class ReaderService
         batch.push({ block, logs });
         parent = block.hash;
       }
-      if ((await this.chain.block(end, signal)).hash !== parent) {
+      if (
+        batch.length &&
+        (await this.chain.block(end, signal)).hash !== parent
+      ) {
         throw new ChainChanged('Chain changed while fetching the batch');
       }
-      await appendBlocks(client, this.lease.owner, cursor, batch);
+      await appendBlocks(client, this.lease.owner, cursor, batch, {
+        address: this.settings.INDEXER_CONTRACT_ADDRESS,
+        abi: this.settings.INDEXER_CONTRACT_ABI,
+      });
+      if (!batch.length) return 0;
       this.logger.log({
         event: 'indexer_batch_committed',
         fromBlock: first,

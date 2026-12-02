@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { contractAbis } from '../decode/decode';
 
 export const INDEXER_SETTINGS = Symbol('INDEXER_SETTINGS');
 export const address = z
@@ -15,6 +16,7 @@ const schema = z.object({
   RPC_URL: z.url({ protocol: /^https?$/ }),
   CHAIN_ID: z.coerce.number().int().positive(),
   INDEXER_CONTRACT_ADDRESS: address,
+  INDEXER_CONTRACT_ABI: z.enum(contractAbis).optional(),
   INDEXER_START_BLOCK: z.coerce.number().int().positive(),
   INDEXER_START_BLOCK_HASH: hash,
   INDEXER_BATCH_SIZE: z.coerce.number().int().min(1).max(25).default(5),

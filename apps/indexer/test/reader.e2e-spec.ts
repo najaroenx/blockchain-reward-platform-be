@@ -1,5 +1,6 @@
 import { createServer, Server } from 'node:http';
 import { Pool } from 'pg';
+import hardhatCoupon = require('../src/decode/fixtures/hardhat-coupon-type-created.json');
 import { ChainChanged, ChainReader } from '../src/reader/chain-reader';
 import { IndexerLease, indexerTransaction } from '../src/reader/lease';
 import { ReaderService } from '../src/reader/reader.service';
@@ -59,12 +60,14 @@ postgresSuite('Reader on PostgreSQL', () => {
             blockNumber: hex(number),
             transactionHash: hash(100 + number),
             logIndex: '0x0',
-            topics: [],
-            data: '0x1234',
+            topics: number === 11 ? [] : hardhatCoupon.topics,
+            data: number === 10 ? hardhatCoupon.data : '0x1234',
             removed: false,
           };
           result = duplicateConflict
             ? [first, { ...first, data: '0x123456' }]
+            : number === 12
+            ? [first, first]
             : [first];
           break;
         }
@@ -93,12 +96,13 @@ postgresSuite('Reader on PostgreSQL', () => {
     await pg.end();
   });
 
-  function startReader() {
+  function startReader(abi?: 'Coupon') {
     const settings = indexerSettings({
       DATABASE_URL: databaseUrl,
       RPC_URL: rpcUrl,
       CHAIN_ID: '31337',
       INDEXER_CONTRACT_ADDRESS: address,
+      INDEXER_CONTRACT_ABI: abi,
       INDEXER_START_BLOCK: '10',
       INDEXER_START_BLOCK_HASH: hash(10),
       INDEXER_BATCH_SIZE: '2',
@@ -180,13 +184,17 @@ postgresSuite('Reader on PostgreSQL', () => {
     expect(await restarted.pollOnce()).toBe(1);
     expect(await restarted.pollOnce()).toBe(0);
     const stored = await pg.query(
-      "SELECT topics, encode(data, 'hex') AS data, event_name, applied_at FROM chain_event ORDER BY block_number",
+      "SELECT topics, encode(data, 'hex') AS data, event_name, args, decode_status, applied_at FROM chain_event ORDER BY block_number",
     );
     expect(stored.rows).toEqual(
-      Array.from({ length: 2 }, () => ({
-        topics: [],
-        data: '1234',
+      [
+        { topics: hardhatCoupon.topics, data: hardhatCoupon.data.slice(2) },
+        { topics: [], data: '1234' },
+      ].map((raw) => ({
+        ...raw,
         event_name: 'UNKNOWN',
+        args: null,
+        decode_status: 'UNPROCESSED',
         applied_at: null,
       })),
     );
@@ -199,5 +207,31 @@ postgresSuite('Reader on PostgreSQL', () => {
       blocks: '2',
       events: '2',
     });
+
+    headChanged = false;
+    const decoder = startReader('Coupon');
+    expect(await decoder.pollOnce()).toBe(0);
+    expect(await position()).toMatchObject({ last_block: '11', events: '2' });
+    head = 12;
+    expect(await decoder.pollOnce()).toBe(1);
+    expect(await decoder.pollOnce()).toBe(0);
+    expect(await position()).toMatchObject({ last_block: '12', events: '3' });
+    const decoded = await pg.query(
+      "SELECT topics, encode(data, 'hex') AS data, event_name, args, decode_status, applied_at FROM chain_event ORDER BY block_number",
+    );
+    expect(decoded.rows).toEqual([
+      {
+        ...stored.rows[0],
+        event_name: 'CouponTypeCreated',
+        args: { typeId: '1', name: 'Hardhat Decoder Coupon' },
+        decode_status: 'DECODED',
+      },
+      { ...stored.rows[1], decode_status: 'UNKNOWN' },
+      {
+        ...stored.rows[1],
+        topics: hardhatCoupon.topics,
+        decode_status: 'MALFORMED',
+      },
+    ]);
   }, 15_000);
 });
