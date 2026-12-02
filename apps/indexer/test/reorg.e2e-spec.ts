@@ -41,7 +41,7 @@ postgresSuite('Indexer reorg on PostgreSQL', () => {
       INSERT INTO operation (id, actor_scope, kind, subject_id, payload)
         VALUES ('reorg-operation','merchant:reorg-merchant','COUPON_TYPE_CREATE','reorg-coupon','{}');
       INSERT INTO finality_config (id, depth_blocks, effective_from)
-        VALUES ('test-depth',2,now()-interval '1 day');
+        VALUES ('test-depth',2,now());
     `);
     await pg.query(
       `INSERT INTO operation_step (id, operation_id, step_index, name, raw_tx, tx_hash, status, submitted_at)
