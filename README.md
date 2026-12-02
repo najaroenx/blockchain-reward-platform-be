@@ -96,8 +96,11 @@ Indexer จะทยอยถอด raw log เดิมที่ยังไม
 Projector จับคู่ `CouponTypeCreated` กับ `operation_step.tx_hash` แล้วสร้าง `coupon_type_chain`
 พร้อมเปลี่ยน operation และ step จาก `SUBMITTED` เป็น `CONFIRMED`
 
-รัน migration `1732600000021` ก่อนเปิด Finality ฐาน Indexer ใช้หนึ่ง network และเลือก `depth_blocks`
-จากแถว `finality_config` ล่าสุดที่ `effective_from` มีผลแล้ว ใช้ค่าที่ทีม chain กำหนดให้ network นั้น
+รัน TypeORM migrations ก่อนเปิด Finality หากตาราง `finality_config` ว่าง migration `1732600000024`
+จะเพิ่ม policy `fin_v1` ที่ `depth_blocks = 12` ตามค่าอ้างอิงของ Reward Platform และเริ่มมีผลเมื่อรัน migration
+[FEAT-14](https://github.com/najaroenx/blockchain-reward-platform/blob/3e48b92668eb0793c6b832a1700d8bc7f0dc4403/reference/feat-14/README.md)
+
+ฐาน Indexer ใช้หนึ่ง network และเลือก policy ล่าสุดที่ `effective_from` มีผลแล้ว ฐานที่มี policy อยู่แล้วใช้ชุดเดิม
 หากยังไม่มีแถวที่มีผล คูปองรออยู่ที่ `REQUESTED` เมื่อ cursor สูงกว่าบล็อกของ event อย่างน้อยตาม depth
 operation และ step จะเปลี่ยนเป็น `FINALIZED` พร้อมกับคูปองเป็น `LIVE`
 เวลา `live_at` บอกเวลาที่ผลบน chain ถือว่า final ส่วนช่วงที่คูปองใช้ได้ขึ้นกับเวลาเริ่มและหมดอายุ

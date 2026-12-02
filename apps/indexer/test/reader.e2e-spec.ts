@@ -357,6 +357,10 @@ postgresSuite('Reader on PostgreSQL', () => {
       event_finalized_at: null,
     };
     expect(await finalityState()).toEqual(waiting);
+    expect(
+      (await pg.query('SELECT f_finality_depth(now()) AS depth')).rows,
+    ).toEqual([{ depth: 12 }]);
+    await pg.query("DELETE FROM finality_config WHERE id = 'fin_v1'");
     await expect(
       pg.query(
         "UPDATE chain_event SET finalized_at = now() WHERE operation_id = 'projector-create'",
