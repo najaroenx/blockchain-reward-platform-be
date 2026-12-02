@@ -40,16 +40,12 @@ export class ChainReader {
     @Inject(INDEXER_SETTINGS) private readonly settings: IndexerSettings,
   ) {}
 
-  async assertDeployment(signal: AbortSignal): Promise<void> {
+  async assertNetwork(signal: AbortSignal): Promise<void> {
     const chainId = quantity.parse(
       await this.request('eth_chainId', [], signal),
     );
-    const start = await this.block(this.settings.INDEXER_START_BLOCK, signal);
-    if (
-      chainId !== this.settings.CHAIN_ID ||
-      start.hash !== this.settings.INDEXER_START_BLOCK_HASH
-    ) {
-      throw new ChainChanged('RPC does not match the configured deployment');
+    if (chainId !== this.settings.CHAIN_ID) {
+      throw new ChainChanged('RPC does not match the configured chain ID');
     }
   }
 

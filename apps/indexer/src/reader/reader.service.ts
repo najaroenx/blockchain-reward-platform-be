@@ -9,6 +9,8 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { FinalityService } from '../finality/finality.service';
 import { applyDecodedEvents, ProjectorRejected } from '../projector/registry';
 import { ChainChanged, ChainReader } from './chain-reader';
+import { canonicalHash, findForkBlock } from '../reorg/detect';
+import { handleReorg } from '../reorg/handle';
 import { IndexerLease } from './lease';
 import { appendBlocks, BlockWithLogs } from './reader.store';
 import { INDEXER_SETTINGS, IndexerSettings } from './settings';
@@ -46,16 +48,48 @@ export class ReaderService
           this.settings.INDEXER_LEASE_SECONDS * 1_000 - 1_000,
         ),
       ]);
+      const start = this.settings.INDEXER_START_BLOCK;
       if (!this.deploymentVerified) {
-        await this.chain.assertDeployment(signal);
+        await this.chain.assertNetwork(signal);
+        if (
+          cursor.hash &&
+          (await canonicalHash(client, start)) !==
+            this.settings.INDEXER_START_BLOCK_HASH
+        ) {
+          throw new ChainChanged(
+            'Stored cursor has a different deployment anchor',
+          );
+        }
         this.deploymentVerified = true;
       }
       const head = await this.chain.head(signal);
-      if (
-        cursor.hash &&
-        (await this.chain.block(cursor.block, signal)).hash !== cursor.hash
-      ) {
-        throw new ChainChanged('Stored cursor is no longer canonical');
+      if (head < Math.max(start, cursor.block)) return 0;
+
+      if (cursor.hash) {
+        const tip = await this.chain.block(cursor.block, signal);
+        if (tip.hash !== cursor.hash) {
+          await this.chain.assertNetwork(signal);
+          const forkBlock = await findForkBlock(
+            client,
+            this.chain,
+            start,
+            tip,
+            signal,
+          );
+          const { id, outcome } = await handleReorg(
+            client,
+            this.lease.owner,
+            forkBlock,
+          );
+          this.logger.warn({
+            event: 'indexer_reorg',
+            id,
+            outcome,
+            forkBlock,
+            oldTip: cursor.block,
+          });
+          return 0;
+        }
       }
       const first = Math.max(
         this.settings.INDEXER_START_BLOCK,
