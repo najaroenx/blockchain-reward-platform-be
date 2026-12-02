@@ -65,6 +65,31 @@ entry point ปกติต้องมี handler ของ feature ลงท�
 TEST_POSTGRES_URL='postgresql://USER:PASSWORD@localhost:5432/TEST_DB' npm run test:e2e:worker -- --runInBand
 ```
 
+## Indexer Reader
+
+รัน TypeORM migrations บน PostgreSQL แล้วตั้งค่าจาก deployment ที่ตรวจสอบแล้ว
+
+| ตัวแปร | ค่า |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL ของ Indexer |
+| `RPC_URL`, `CHAIN_ID` | RPC และ chain ID ของ deployment |
+| `INDEXER_CONTRACT_ADDRESS` | address ของ contract ที่จะอ่าน log |
+| `INDEXER_START_BLOCK`, `INDEXER_START_BLOCK_HASH` | block เริ่มอ่านและ canonical hash จาก deployment record |
+| `INDEXER_BATCH_SIZE` | จำนวนบล็อกต่อ transaction ค่าเริ่มต้น 5 |
+| `INDEXER_LEASE_SECONDS` | อายุ lease ค่าเริ่มต้น 30 วินาที |
+| `INDEXER_POLL_MS` | เวลารอระหว่างรอบ ค่าเริ่มต้น 1,000 มิลลิวินาที |
+
+รัน `npm run start:dev -- indexer` จากโฟลเดอร์ repo กำหนด `PORT` หากรัน API
+บนเครื่องเดียวกัน Reader เก็บ raw log เป็น `UNKNOWN` และบันทึกพร้อม cursor ใน transaction เดียว
+เมื่อ restart จะอ่านต่อจากบล็อกถัดจาก cursor ที่ commit แล้ว หาก canonical hash เปลี่ยน
+ให้ตรวจ log `indexer_chain_changed` ซึ่งบอกว่า Reader หยุดขยับ cursor ที่ fork
+
+ชุดทดสอบ Reader ใช้ฐาน PostgreSQL ทดสอบใหม่ที่ migrate แล้ว
+
+```bash
+TEST_INDEXER_POSTGRES_URL='postgresql://USER:PASSWORD@localhost:5432/TEST_DB' npm run test:e2e:indexer -- --runInBand
+```
+
 ## Test
 
 ```bash

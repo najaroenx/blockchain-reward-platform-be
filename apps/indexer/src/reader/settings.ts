@@ -1,0 +1,34 @@
+import { z } from 'zod';
+
+export const INDEXER_SETTINGS = Symbol('INDEXER_SETTINGS');
+export const address = z
+  .string()
+  .regex(/^0x[0-9a-f]{40}$/i)
+  .toLowerCase();
+export const hash = z
+  .string()
+  .regex(/^0x[0-9a-f]{64}$/i)
+  .toLowerCase();
+
+const schema = z.object({
+  DATABASE_URL: z.url({ protocol: /^postgres(?:ql)?$/ }),
+  RPC_URL: z.url({ protocol: /^https?$/ }),
+  CHAIN_ID: z.coerce.number().int().positive(),
+  INDEXER_CONTRACT_ADDRESS: address,
+  INDEXER_START_BLOCK: z.coerce.number().int().positive(),
+  INDEXER_START_BLOCK_HASH: hash,
+  INDEXER_BATCH_SIZE: z.coerce.number().int().min(1).max(25).default(5),
+  INDEXER_LEASE_SECONDS: z.coerce.number().int().min(5).max(300).default(30),
+  INDEXER_POLL_MS: z.coerce.number().int().min(100).max(60_000).default(1_000),
+});
+
+export type IndexerSettings = z.infer<typeof schema>;
+
+export function indexerSettings(env: NodeJS.ProcessEnv): IndexerSettings {
+  const parsed = schema.safeParse(env);
+  if (!parsed.success) {
+    const fields = parsed.error.issues.map((issue) => issue.path.join('.'));
+    throw new Error(`Invalid Indexer configuration: ${fields.join(', ')}`);
+  }
+  return parsed.data;
+}
