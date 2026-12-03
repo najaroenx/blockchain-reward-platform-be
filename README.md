@@ -10,7 +10,7 @@ Backend สำหรับ coupon marketplace บน EVM กำลังย้�
 apps/
   api/      HTTP API
   worker/   PostgreSQL outbox worker
-  indexer/  chain indexer (ยังไม่ implement)
+  indexer/  chain indexer
 ```
 
 Worker มี runtime สำหรับ claim, ต่ออายุ lease, retry และกู้งานที่ lease หมดอายุ
@@ -18,12 +18,29 @@ Worker มี runtime สำหรับ claim, ต่ออายุ lease, ret
 
 ## ติดตั้ง
 
-ต้องมี Node.js (เทสกับ v22), npm, และ PostgreSQL (ดู `legacy-python/compose.yaml`
-สำหรับ container local) ตั้ง `DATABASE_URL` ใน `.env` (ดู `.env.example`)
+รันคำสั่งจาก root ของ repo ใช้ Node.js 22, npm, Make และ Docker Compose สำหรับ PostgreSQL local
+สร้าง `.env` จาก [.env.example](.env.example) ถ้ายังไม่มี ตั้ง `DATABASE_URL` และสร้างคีย์สำหรับ API ตามตัวอย่างในไฟล์
+
+[Compose ที่ root](compose.yaml) เปิด PostgreSQL ที่ `127.0.0.1:5432` และเก็บข้อมูลใน volume ของตัวเอง
+ถ้ามี PostgreSQL ของ `legacy-python/` รันบนพอร์ตนี้อยู่ ให้ใช้ `DATABASE_URL` ของฐานเดิมแล้วข้าม `make db-up` หรือหยุด Compose เดิมก่อนเริ่ม Compose ที่ root
 
 ```bash
-npm install
+make install
+make db-up
+make migrate
 ```
+
+## จัดการ PostgreSQL ด้วย Docker Compose
+
+รันคำสั่งเหล่านี้จาก root เพื่อเปิด PostgreSQL ตรวจสถานะ และดู log
+
+```bash
+docker compose up -d --wait postgres
+docker compose ps postgres
+docker compose logs --tail=50 postgres
+```
+
+หยุด PostgreSQL และเก็บ volume ไว้ด้วย `docker compose down` หรือ `make db-down`
 
 ## Migration (TypeORM)
 
@@ -33,7 +50,7 @@ Schema ย้ายมาจาก `legacy-python/migrations/versions/*.py` ท�
 ตรงกับที่ Alembic สร้าง 100% (ยกเว้น `alembic_version` ที่เป็น bookkeeping เฉพาะฝั่ง Python)
 
 ```bash
-npm run migration:run
+make migrate
 npm run migration:revert
 npm run migration:show
 npm run migration:generate -- libs/database/src/migrations/NNNN-Name
@@ -42,10 +59,37 @@ npm run migration:generate -- libs/database/src/migrations/NNNN-Name
 ## รันแต่ละแอป
 
 ```bash
-npm run start:dev -- api
-npm run start:dev -- worker
-npm run start:dev -- indexer
+make api
+make worker
+make indexer
 ```
+
+แยกเทอร์มินัลสำหรับแต่ละแอป ตั้ง `PORT` คนละค่าถ้ารัน API และ Indexer พร้อมกัน
+
+## Build NestJS
+
+Build ทั้งสามแอปด้วย `make build` หรือ `npm run build:all` ใช้ `make check` เพื่อรัน unit tests
+
+```bash
+make build
+make check
+```
+
+## สร้าง Docker image
+
+เลือก target จาก [Dockerfile ที่ root](Dockerfile) แล้วส่งค่าฐานข้อมูลและคอนฟิกของแอปตอนรัน container
+
+```bash
+docker build --target api -t reward-api .
+docker build --target worker -t reward-worker .
+docker build --target indexer -t reward-indexer .
+```
+
+BuildKit ใช้ layer cache ของ builder เดิมอัตโนมัติ แต่ละ target compile เฉพาะแอปของตัวเอง การแก้ `apps/worker/` จึงไม่ทำให้ API compile ใหม่ ส่วนการแก้ `libs/` อาจทำให้ target ที่ build ต้อง compile ใหม่
+
+เมื่อต้องรัน `npm ci` อีกครั้ง npm จะใช้แพ็กเกจที่มีอยู่ใน cache ของ builder เพิ่ม `--progress=plain` ในคำสั่ง `docker build` เพื่อดูว่า layer ไหนขึ้น `CACHED`
+
+ระหว่างพัฒนา `make api`, `make worker` และ `make indexer` จะเปิด Nest watch mode ให้แอปโหลดโค้ดใหม่เมื่อบันทึกไฟล์
 
 ## Worker และ PostgreSQL
 

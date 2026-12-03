@@ -1,0 +1,43 @@
+# syntax=docker/dockerfile:1
+
+FROM node:22-bookworm-slim AS base
+WORKDIR /app
+COPY package.json package-lock.json ./
+
+FROM base AS build
+RUN --mount=type=cache,target=/root/.npm npm ci --prefer-offline
+COPY nest-cli.json tsconfig.json tsconfig.build.json ./
+COPY libs ./libs
+
+FROM build AS build-worker
+COPY apps/worker ./apps/worker
+RUN npm run build -- worker
+
+FROM build AS build-indexer
+COPY apps/indexer ./apps/indexer
+COPY legacy-python/src/marketplace/infrastructure/blockchain/abi/*.json ./legacy-python/src/marketplace/infrastructure/blockchain/abi/
+RUN npm run build -- indexer
+
+FROM build AS build-api
+COPY apps/api ./apps/api
+RUN npm run build -- api
+
+FROM base AS runtime
+ENV NODE_ENV=production
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --prefer-offline
+USER node
+
+FROM runtime AS worker
+COPY --from=build-worker /app/dist/apps/worker ./dist/apps/worker
+CMD ["node", "dist/apps/worker/main.js"]
+
+FROM runtime AS indexer
+COPY --from=build-indexer /app/dist/apps/indexer ./dist/apps/indexer
+EXPOSE 3000
+CMD ["node", "dist/apps/indexer/main.js"]
+
+FROM runtime AS api
+COPY --from=build-api /app/dist/apps/api ./dist/apps/api
+ENV HOST=0.0.0.0
+EXPOSE 3000
+CMD ["node", "dist/apps/api/main.js"]

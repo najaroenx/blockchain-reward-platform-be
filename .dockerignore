@@ -1,0 +1,14 @@
+**
+!package.json
+!package-lock.json
+!nest-cli.json
+!tsconfig.json
+!tsconfig.build.json
+!apps/
+!apps/**
+!libs/
+!libs/**
+!legacy-python/src/marketplace/infrastructure/blockchain/abi/*.json
+**/.env*
+**/node_modules/
+**/dist/
