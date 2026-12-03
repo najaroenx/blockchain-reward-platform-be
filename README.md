@@ -95,6 +95,8 @@ BuildKit ใช้ layer cache ของ builder เดิมอัตโนม�
 
 เปิด `/docs` แล้วเรียก `POST /api/v1/auth/login` ด้วย `email` และ `password` ของบัญชีทดสอบ หรือ import [Postman collection](postman/login.postman_collection.json) แล้วตั้งค่า `baseUrl`, `loginEmail` และ `loginPassword`
 
+ตั้งอายุ access token ของ Login และ Refresh ด้วย `AUTH_ACCESS_TOKEN_TTL_SECONDS` ค่าเริ่มต้นคือ 1 วัน (86,400 วินาที) หากปรับค่า ให้ตั้ง `accessTokenTtlSeconds` ใน Postman ให้ตรงกับ API
+
 Login รับได้ 20 คำขอต่อ IP ภายใน 60 วินาทีโดยค่าเริ่มต้น ปรับได้จาก `LOGIN_IP_LIMIT` และ `LOGIN_IP_WINDOW_SECONDS` เมื่อได้ `423 ACCOUNT_LOCKED` หรือ `429 RATE_LIMITED` ให้รอตามจำนวนวินาทีใน header `Retry-After`
 
 ### สร้างข้อมูลทดสอบ

@@ -7,7 +7,8 @@
   "variable": [
     { "key": "baseUrl", "value": "http://127.0.0.1:3000" },
     { "key": "loginEmail", "value": "" },
-    { "key": "loginPassword", "value": "" }
+    { "key": "loginPassword", "value": "" },
+    { "key": "accessTokenTtlSeconds", "value": "86400" }
   ],
   "item": [
     {
@@ -37,12 +38,12 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('Returns a 15-minute bearer access token', () => {",
+              "pm.test('Returns a bearer token with the configured lifetime', () => {",
               "  pm.response.to.have.status(200);",
               "  const body = pm.response.json();",
               "  pm.expect(body.accessToken).to.be.a('string').and.not.empty;",
               "  pm.expect(body.tokenType).to.equal('Bearer');",
-              "  pm.expect(body.expiresIn).to.equal(900);",
+              "  pm.expect(body.expiresIn).to.equal(Number(pm.variables.get('accessTokenTtlSeconds')));",
               "  pm.expect(body.subject.kind).to.equal('MERCHANT_ADMIN');",
               "  pm.expect(body).not.to.have.property('refreshToken');",
               "});",

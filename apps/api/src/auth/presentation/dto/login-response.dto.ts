@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { ACCESS_TTL_SECONDS } from '../../application/auth.service';
+import { DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECONDS } from '@app/config';
 import { LoginResult } from '../../application/dto/login-result.dto';
 
 export class SubjectResponseDto {
@@ -25,7 +25,7 @@ export class LoginResponseDto {
 
   @ApiProperty({
     description: 'Access token lifetime in seconds.',
-    example: ACCESS_TTL_SECONDS,
+    example: DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECONDS,
   })
   expiresIn: number;
 

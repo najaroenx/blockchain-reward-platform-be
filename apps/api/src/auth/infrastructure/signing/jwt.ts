@@ -1,4 +1,3 @@
-import { ACCESS_TTL_SECONDS } from '../../application/auth.service';
 import { Subject } from '../../domain/subject';
 
 export function base64url(input: string | Buffer): string {
@@ -17,6 +16,7 @@ export function base64urlDecode(input: string): Buffer {
 export async function signToken(
   subject: Subject,
   sessionId: string,
+  expiresInSeconds: number,
   signRaw: (signingInput: Buffer) => Promise<Buffer>,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
@@ -26,7 +26,7 @@ export async function signToken(
     kind: subject.kind,
     sid: sessionId,
     iat: now,
-    exp: now + ACCESS_TTL_SECONDS,
+    exp: now + expiresInSeconds,
   };
   if (subject.merchantId) {
     payload.merchantId = subject.merchantId;
