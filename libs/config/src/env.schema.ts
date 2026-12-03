@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 export const FORBIDDEN_FOR_API = ['KMS_KEY_ARN', 'KMS_REGION'] as const;
+export const DEFAULT_LOGIN_IP_LIMIT = 20;
+export const DEFAULT_LOGIN_IP_WINDOW_SECONDS = 60;
 
 const Environment = z.enum(['development', 'test', 'production']);
 
@@ -21,6 +23,16 @@ export const ApiEnvSchema = z
     APP_ENV: Environment.default('development'),
     HOST: z.string().default('127.0.0.1'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    LOGIN_IP_LIMIT: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(DEFAULT_LOGIN_IP_LIMIT),
+    LOGIN_IP_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(DEFAULT_LOGIN_IP_WINDOW_SECONDS),
     // Auth JWT signing — deliberately named apart from the worker's
     // KMS_KEY_ARN/KMS_REGION (transaction signing), which FORBIDDEN_FOR_API
     // below keeps out of this role entirely. A different KMS key/purpose.

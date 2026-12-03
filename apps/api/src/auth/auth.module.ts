@@ -11,7 +11,9 @@ import { registerException } from '../common/http/exception-registry';
 import { AuthService } from './application/auth.service';
 import {
   AccountLockedException,
+  AuthUnavailableException,
   InvalidCredentialsException,
+  LoginRateLimitedException,
   RefreshTokenExpiredException,
   RefreshTokenInvalidException,
   RefreshTokenRevokedException,
@@ -30,6 +32,8 @@ import { AuthController } from './presentation/auth.controller';
 import { BearerAuthGuard } from './presentation/guards/bearer-auth.guard';
 
 registerException(AccountLockedException, 423, 'ACCOUNT_LOCKED');
+registerException(LoginRateLimitedException, 429, 'RATE_LIMITED');
+registerException(AuthUnavailableException, 503, 'AUTH_UNAVAILABLE');
 registerException(InvalidCredentialsException, 401, 'INVALID_CREDENTIALS');
 registerException(RefreshTokenInvalidException, 401, 'REFRESH_TOKEN_INVALID');
 registerException(RefreshTokenExpiredException, 401, 'REFRESH_TOKEN_EXPIRED');

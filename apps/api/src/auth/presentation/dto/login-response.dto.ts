@@ -1,17 +1,52 @@
+import { ApiProperty } from '@nestjs/swagger';
+import { ACCESS_TTL_SECONDS } from '../../application/auth.service';
 import { LoginResult } from '../../application/dto/login-result.dto';
 
 export class SubjectResponseDto {
+  @ApiProperty({ enum: ['MERCHANT_ADMIN'] })
   kind: string;
+
+  @ApiProperty({ example: 'adm_19bd' })
   id: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'mch_8f2a41' })
   merchantId: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'ACTIVE' })
   merchantStatus: string | null;
 }
 
 export class LoginResponseDto {
+  @ApiProperty({ description: 'Signed access token.' })
   accessToken: string;
+
+  @ApiProperty({ enum: ['Bearer'] })
   tokenType = 'Bearer';
+
+  @ApiProperty({
+    description: 'Access token lifetime in seconds.',
+    example: ACCESS_TTL_SECONDS,
+  })
   expiresIn: number;
+
+  @ApiProperty({ type: SubjectResponseDto })
   subject: SubjectResponseDto;
+}
+
+class LoginErrorDto {
+  @ApiProperty()
+  code: string;
+
+  @ApiProperty()
+  message: string;
+
+  @ApiProperty()
+  requestId: string;
+}
+
+export class LoginErrorResponseDto {
+  @ApiProperty({ type: LoginErrorDto })
+  error: LoginErrorDto;
 }
 
 export function toLoginResponse(result: LoginResult): LoginResponseDto {

@@ -118,16 +118,20 @@ describe('Auth infrastructure (e2e)', () => {
     );
   }
 
-  function buildService(): AuthService {
+  function buildService(signer = new FakeTokenSigner()): AuthService {
+    const accounts = new SqlAdminAccountReader(dataSource);
+    const sessions = newSessionStore();
     return new AuthService(
-      new SqlAdminAccountReader(dataSource),
-      newSessionStore(),
+      accounts,
+      sessions,
       new SqlLoginAttemptTracker(
         dataSource.getRepository(LoginAttemptEntity),
         dataSource.getRepository(LoginLockoutEntity),
+        accounts,
+        sessions,
       ),
       hasher,
-      new FakeTokenSigner(),
+      signer,
     );
   }
 
@@ -182,15 +186,72 @@ describe('Auth infrastructure (e2e)', () => {
     ).rejects.toThrow();
   });
 
-  it(`locks the account after ${LOCKOUT_THRESHOLD} failures within the window`, async () => {
+  it('resets completed failure counts on success and preserves the attempt records', async () => {
     const service = buildService();
-    for (let i = 0; i < LOCKOUT_THRESHOLD; i += 1) {
+    const resetContext: LoginContext = { ipHash: Buffer.alloc(32, 2) };
+    const attempts = dataSource.getRepository(LoginAttemptEntity);
+    const failed = { identifierHash, failureCode: 'BAD_CREDENTIALS' };
+    const failuresBefore = await attempts.countBy(failed);
+
+    for (let i = 0; i < LOCKOUT_THRESHOLD - 1; i += 1) {
       await expect(
-        service.login(email, 'wrong-password', ctx),
+        service.login(email, 'wrong-password', resetContext),
       ).rejects.toBeInstanceOf(InvalidCredentialsException);
     }
-    await expect(service.login(email, PASSWORD, ctx)).rejects.toBeInstanceOf(
-      AccountLockedException,
+    await service.login(email, PASSWORD, resetContext);
+
+    expect(await attempts.countBy(failed)).toBe(
+      failuresBefore + LOCKOUT_THRESHOLD - 1,
     );
+    expect(
+      await attempts.countBy({ identifierHash, countsForLockout: true }),
+    ).toBe(0);
+    await expect(
+      service.login(email, 'wrong-password', resetContext),
+    ).rejects.toBeInstanceOf(InvalidCredentialsException);
+    expect(
+      await attempts.countBy({ identifierHash, countsForLockout: true }),
+    ).toBe(1);
+    await service.login(email, PASSWORD, resetContext);
+  });
+
+  it('rejects an in-flight successful verification if failures lock the account during signing', async () => {
+    const signer = new FakeTokenSigner();
+    const service = buildService(signer);
+    const lockContext: LoginContext = { ipHash: Buffer.alloc(32, 3) };
+    const sessions = dataSource.getRepository(AuthSessionEntity);
+    const events = dataSource.getRepository(AuthEventEntity);
+    const accounts = dataSource.getRepository(MerchantAdminEntity);
+    const sessionsBefore = await sessions.countBy({ merchantAdminId: adminId });
+    const auditEvents = { subjectId: adminId, kind: 'LOGIN_OK' };
+    const auditEventsBefore = await events.countBy(auditEvents);
+    const accountBefore = await accounts.findOneByOrFail({ id: adminId });
+
+    jest.spyOn(signer, 'sign').mockImplementationOnce(async () => {
+      for (let i = 0; i < LOCKOUT_THRESHOLD; i += 1) {
+        await expect(
+          service.login(email, 'wrong-password', lockContext),
+        ).rejects.toBeInstanceOf(InvalidCredentialsException);
+      }
+      return 'access-token';
+    });
+
+    await expect(
+      service.login(email, PASSWORD, lockContext),
+    ).rejects.toBeInstanceOf(AccountLockedException);
+    expect(await sessions.countBy({ merchantAdminId: adminId })).toBe(
+      sessionsBefore,
+    );
+    expect(await events.countBy(auditEvents)).toBe(auditEventsBefore);
+    expect(
+      (await accounts.findOneByOrFail({ id: adminId })).lastLoginAt,
+    ).toEqual(accountBefore.lastLoginAt);
+    expect(
+      await dataSource.getRepository(LoginAttemptEntity).countBy({
+        identifierHash,
+        failureCode: 'ACCOUNT_LOCKED',
+        countsForLockout: false,
+      }),
+    ).toBe(1);
   });
 });

@@ -25,6 +25,14 @@ export class ConfigService {
     return this.env.PORT;
   }
 
+  get loginIpLimit(): number {
+    return this.env.LOGIN_IP_LIMIT;
+  }
+
+  get loginIpWindowSeconds(): number {
+    return this.env.LOGIN_IP_WINDOW_SECONDS;
+  }
+
   get authSigningKeyId(): string | undefined {
     return this.env.AUTH_SIGNING_KEY_ID;
   }

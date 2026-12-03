@@ -6,8 +6,20 @@ export class InvalidCredentialsException extends Error {
 }
 
 export class AccountLockedException extends Error {
-  constructor() {
+  constructor(readonly retryAfterSeconds: number) {
     super('ลองใหม่อีกครั้งใน 15 นาที');
+  }
+}
+
+export class LoginRateLimitedException extends Error {
+  constructor(readonly retryAfterSeconds: number) {
+    super('ส่งคำขอถี่เกินกำหนด');
+  }
+}
+
+export class AuthUnavailableException extends Error {
+  constructor(readonly cause: unknown) {
+    super('ไม่สามารถเข้าสู่ระบบได้ชั่วคราว');
   }
 }
 

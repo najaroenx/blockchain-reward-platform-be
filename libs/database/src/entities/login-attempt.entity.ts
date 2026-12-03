@@ -18,6 +18,9 @@ export class LoginAttemptEntity {
   @Column({ name: 'failure_code', type: 'text', nullable: true })
   failureCode: string | null;
 
+  @Column({ name: 'counts_for_lockout', type: 'boolean', default: false })
+  countsForLockout: boolean;
+
   @Column({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 }
