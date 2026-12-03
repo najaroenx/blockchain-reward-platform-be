@@ -20,20 +20,29 @@ export class KmsTokenSigner implements TokenSignerPort {
     private readonly keyId: string,
   ) {}
 
-  async sign(subject: Subject, sessionId: string): Promise<string> {
-    return signToken(subject, sessionId, async (signingInput) => {
-      const result = await this.client.send(
-        new SignCommand({
-          KeyId: this.keyId,
-          Message: signingInput,
-          MessageType: 'RAW',
-          SigningAlgorithm: 'ECDSA_SHA_256',
-        }),
-      );
-      if (!result.Signature) {
-        throw new Error('KMS did not return a signature');
-      }
-      return derToRaw(Buffer.from(result.Signature));
-    });
+  async sign(
+    subject: Subject,
+    sessionId: string,
+    expiresInSeconds: number,
+  ): Promise<string> {
+    return signToken(
+      subject,
+      sessionId,
+      expiresInSeconds,
+      async (signingInput) => {
+        const result = await this.client.send(
+          new SignCommand({
+            KeyId: this.keyId,
+            Message: signingInput,
+            MessageType: 'RAW',
+            SigningAlgorithm: 'ECDSA_SHA_256',
+          }),
+        );
+        if (!result.Signature) {
+          throw new Error('KMS did not return a signature');
+        }
+        return derToRaw(Buffer.from(result.Signature));
+      },
+    );
   }
 }

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ConfigService } from '@app/config';
 import {
   AuthEventEntity,
   AuthSessionEntity,
@@ -66,13 +67,23 @@ registerException(SessionCompromisedException, 401, 'SESSION_COMPROMISED');
         attempts: SqlLoginAttemptTracker,
         hasher: Argon2PasswordHasher,
         signer: TokenSignerPort,
-      ) => new AuthService(accounts, sessions, attempts, hasher, signer),
+        config: ConfigService,
+      ) =>
+        new AuthService(
+          accounts,
+          sessions,
+          attempts,
+          hasher,
+          signer,
+          config.authAccessTokenTtlSeconds,
+        ),
       inject: [
         SqlAdminAccountReader,
         SqlAuthSessionStore,
         SqlLoginAttemptTracker,
         Argon2PasswordHasher,
         TOKEN_SIGNER,
+        ConfigService,
       ],
     },
   ],
