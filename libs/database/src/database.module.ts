@@ -10,6 +10,7 @@ import { ConfigService } from '@app/config';
         type: 'postgres',
         url: config.databaseUrl,
         entities: [__dirname + '/entities/*.entity{.ts,.js}'],
+        autoLoadEntities: true,
         synchronize: false,
         migrationsRun: false,
       }),
