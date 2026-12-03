@@ -1,6 +1,8 @@
 import {
   AccountLockedException,
+  AuthUnavailableException,
   InvalidCredentialsException,
+  LoginRateLimitedException,
   RefreshTokenRevokedException,
   SessionCompromisedException,
 } from './exceptions/auth.exceptions';
@@ -14,7 +16,11 @@ import {
   CreateSessionInput,
   RotateSessionInput,
 } from './ports/auth-session-store.port';
-import { LoginAttemptTrackerPort } from './ports/login-attempt-tracker.port';
+import {
+  LoginAttempt,
+  LoginAttemptTrackerPort,
+  SuccessfulLogin,
+} from './ports/login-attempt-tracker.port';
 import { PasswordHasherPort } from './ports/password-hasher.port';
 import { TokenSignerPort } from './ports/token-signer.port';
 import { Subject } from '../domain/subject';
@@ -138,16 +144,27 @@ class FakeLoginAttemptTracker implements LoginAttemptTrackerPort {
   failures = 0;
   successes = 0;
 
-  async isLocked(): Promise<boolean> {
-    return this.locked;
+  constructor(
+    private readonly sessions: FakeAuthSessionStore,
+    private readonly accounts: FakeAdminAccountReader,
+  ) {}
+
+  async reserve(input: { identifierHash: Buffer }): Promise<LoginAttempt> {
+    if (this.locked) {
+      throw new AccountLockedException(900);
+    }
+    return { id: 'la_test', identifierHash: input.identifierHash };
   }
 
   async recordFailure(): Promise<void> {
     this.failures += 1;
   }
 
-  async recordSuccess(): Promise<void> {
+  async completeSuccess(input: SuccessfulLogin) {
+    await this.sessions.create(input.session);
+    await this.accounts.touchLastLogin(input.account.id);
     this.successes += 1;
+    return { merchantStatus: input.account.merchantStatus };
   }
 }
 
@@ -170,7 +187,7 @@ class FakeTokenSigner implements TokenSignerPort {
 function buildService() {
   const accounts = new FakeAdminAccountReader();
   const sessions = new FakeAuthSessionStore();
-  const attempts = new FakeLoginAttemptTracker();
+  const attempts = new FakeLoginAttemptTracker(sessions, accounts);
   const hasher = new FakePasswordHasher();
   const signer = new FakeTokenSigner();
   const service = new AuthService(accounts, sessions, attempts, hasher, signer);
@@ -201,6 +218,33 @@ describe('AuthService', () => {
     expect(result.accessToken.startsWith('MERCHANT_ADMIN:adm_1:')).toBe(true);
   });
 
+  it('does not create a session or record a success if signing fails', async () => {
+    const { service, accounts, sessions, attempts, signer } = buildService();
+    seedAdmin(accounts);
+    jest.spyOn(signer, 'sign').mockRejectedValue(new Error('signer offline'));
+
+    await expect(
+      service.login('owner@shop.co.th', PASSWORD, CTX),
+    ).rejects.toBeInstanceOf(AuthUnavailableException);
+
+    expect(sessions.sessions.size).toBe(0);
+    expect(attempts.successes).toBe(0);
+    expect(accounts.touched).toEqual([]);
+  });
+
+  it('does not issue tokens when completion reports a lock', async () => {
+    const { service, accounts, sessions, attempts } = buildService();
+    seedAdmin(accounts);
+    const locked = new AccountLockedException(71);
+    jest.spyOn(attempts, 'completeSuccess').mockRejectedValue(locked);
+
+    await expect(service.login('owner@shop.co.th', PASSWORD, CTX)).rejects.toBe(
+      locked,
+    );
+    expect(sessions.sessions.size).toBe(0);
+    expect(accounts.touched).toEqual([]);
+  });
+
   it('unknown email and wrong password raise the same error', async () => {
     const { service, accounts } = buildService();
     seedAdmin(accounts);
@@ -222,6 +266,19 @@ describe('AuthService', () => {
       service.login('owner@shop.co.th', PASSWORD, CTX),
     ).rejects.toBeInstanceOf(AccountLockedException);
     expect(accounts.findByEmailCalls).toBe(0);
+  });
+
+  it('rejects requests above the admission limit before password verification', async () => {
+    const { service, accounts, attempts, hasher } = buildService();
+    const limited = new LoginRateLimitedException(32);
+    jest.spyOn(attempts, 'reserve').mockRejectedValue(limited);
+    const verify = jest.spyOn(hasher, 'verify');
+
+    await expect(service.login('owner@shop.co.th', PASSWORD, CTX)).rejects.toBe(
+      limited,
+    );
+    expect(accounts.findByEmailCalls).toBe(0);
+    expect(verify).not.toHaveBeenCalled();
   });
 
   it('replaying a used refresh token revokes the whole family', async () => {

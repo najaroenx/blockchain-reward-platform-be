@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import * as request from 'supertest';
 import { DataSource } from 'typeorm';
 import { MerchantAdminEntity } from '@app/database';
@@ -11,6 +12,10 @@ const PASSWORD = 'correct-horse-battery-staple';
 
 function shortId(prefix: string): string {
   return `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+}
+
+function identifierHash(email: string): string {
+  return `0x${createHash('sha256').update(email).digest('hex')}`;
 }
 
 function extractRefreshCookie(setCookieHeader: string[] | undefined): string {
@@ -28,6 +33,9 @@ describe('Auth (e2e)', () => {
   let merchantId: string;
   let adminId: string;
   const email = `owner-${randomUUID()}@shop.co.th`;
+  const unknownEmail = `unknown-${randomUUID()}@shop.co.th`;
+  const lockedEmail = `locked-${randomUUID()}@shop.co.th`;
+  const limitedEmail = `limited-${randomUUID()}@shop.co.th`;
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -58,6 +66,17 @@ describe('Auth (e2e)', () => {
   });
 
   afterAll(async () => {
+    const identifiers = [email, unknownEmail, lockedEmail, limitedEmail].map(
+      identifierHash,
+    );
+    await dataSource.query(
+      'DELETE FROM login_lockout WHERE identifier_hash = ANY($1)',
+      [identifiers],
+    );
+    await dataSource.query(
+      'DELETE FROM login_attempt WHERE identifier_hash = ANY($1)',
+      [identifiers],
+    );
     await dataSource.query('DELETE FROM auth_event WHERE subject_id = $1', [
       adminId,
     ]);
@@ -76,27 +95,75 @@ describe('Auth (e2e)', () => {
     await app.close();
   });
 
+  it('documents required login credentials and the retry headers', () => {
+    const document = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder().build(),
+    );
+    const login = document.paths['/api/v1/auth/login'].post;
+
+    expect(login?.requestBody).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/LoginRequestDto' },
+        },
+      },
+    });
+    expect(document.components?.schemas?.LoginRequestDto).toMatchObject({
+      required: expect.arrayContaining(['email', 'password']),
+      properties: {
+        email: { type: 'string' },
+        password: { type: 'string', writeOnly: true },
+      },
+    });
+    expect(login?.responses?.['200']).toHaveProperty('headers.Set-Cookie');
+    for (const status of ['423', '429']) {
+      expect(login?.responses?.[status]).toMatchObject({
+        headers: { 'Retry-After': { schema: { type: 'integer' } } },
+      });
+    }
+  });
+
   it('logs in, sets a refresh cookie, and returns a bearer-ready access token', async () => {
     const response = await request(app.getHttpServer())
       .post('/api/v1/auth/login')
       .send({ email, password: PASSWORD });
 
-    expect(response.status).toBe(201);
+    expect(response.status).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
     expect(response.body.subject.id).toBe(adminId);
     expect(response.body.subject.merchantStatus).toBe('PENDING');
     expect(response.body.tokenType).toBe('Bearer');
     expect(typeof response.body.accessToken).toBe('string');
     const cookie = response.headers['set-cookie'];
     extractRefreshCookie(cookie as unknown as string[]);
+    expect(cookie).toEqual(
+      expect.arrayContaining([expect.stringContaining('Max-Age=2592000')]),
+    );
   });
 
-  it('rejects unknown email and wrong password identically, through the unified error envelope', async () => {
+  it('uses the same credentials error for unknown, wrong, and disabled credentials', async () => {
     const unknown = await request(app.getHttpServer())
       .post('/api/v1/auth/login')
-      .send({ email: 'nobody@shop.co.th', password: 'whatever' });
+      .send({ email: unknownEmail, password: 'whatever' });
     const wrong = await request(app.getHttpServer())
       .post('/api/v1/auth/login')
       .send({ email, password: 'wrong-password' });
+    const accounts = dataSource.getRepository(MerchantAdminEntity);
+    await accounts.update(adminId, { disabledAt: new Date() });
+    try {
+      const disabled = await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({ email, password: PASSWORD })
+        .expect(401);
+      expect(disabled.body.error).toMatchObject({
+        code: wrong.body.error.code,
+        message: wrong.body.error.message,
+      });
+      expect(disabled.headers['set-cookie']).toBeUndefined();
+    } finally {
+      await accounts.update(adminId, { disabledAt: null });
+    }
 
     expect(unknown.status).toBe(401);
     expect(wrong.status).toBe(401);
@@ -104,6 +171,23 @@ describe('Auth (e2e)', () => {
     expect(wrong.body.error.code).toBe('INVALID_CREDENTIALS');
     expect(typeof unknown.body.error.requestId).toBe('string');
     expect(unknown.body.error.requestId.length).toBeGreaterThan(0);
+  });
+
+  it('returns 423 and Retry-After after five failed attempts for an identifier', async () => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({ email: lockedEmail, password: 'wrong-password' })
+        .expect(401);
+    }
+
+    const locked = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ email: lockedEmail.toUpperCase(), password: 'wrong-password' })
+      .expect(423);
+
+    expect(locked.body.error.code).toBe('ACCOUNT_LOCKED');
+    expect(Number(locked.headers['retry-after'])).toBeGreaterThan(0);
   });
 
   it('rotates the refresh token and detects reuse, rejecting with the unified envelope', async () => {
@@ -212,5 +296,46 @@ describe('Auth (e2e)', () => {
       .set('Cookie', `refresh_token=${laptopRefresh}`);
     expect(phoneAfter.status).toBe(401);
     expect(laptopAfter.status).toBe(401);
+  });
+
+  it('admits only the remaining peer budget under concurrent requests', async () => {
+    const [{ ipHash }] = await dataSource.query(
+      `SELECT ip_hash AS "ipHash" FROM login_attempt
+       WHERE identifier_hash = $1 AND succeeded LIMIT 1`,
+      [identifierHash(email)],
+    );
+    const limit = Number(process.env.LOGIN_IP_LIMIT ?? 20);
+    const windowSeconds = Number(process.env.LOGIN_IP_WINDOW_SECONDS ?? 60);
+    await dataSource.query(
+      `INSERT INTO login_attempt (id, identifier_hash, ip_hash, succeeded, failure_code)
+       SELECT $1 || position, $2, $3, false, 'PENDING'
+       FROM generate_series(1, $4::integer - 1 - (
+         SELECT count(*)::integer FROM login_attempt
+         WHERE ip_hash = $3 AND created_at > now() - make_interval(secs => $5)
+       )) AS position`,
+      [
+        shortId('la'),
+        identifierHash(limitedEmail),
+        ipHash,
+        limit,
+        windowSeconds,
+      ],
+    );
+
+    const responses = await Promise.all(
+      Array.from({ length: 3 }, () =>
+        request(app.getHttpServer())
+          .post('/api/v1/auth/login')
+          .send({ email: limitedEmail, password: 'wrong-password' }),
+      ),
+    );
+
+    expect(responses.map(({ status }) => status).sort()).toEqual([
+      401, 429, 429,
+    ]);
+    for (const response of responses.filter(({ status }) => status === 429)) {
+      expect(response.body.error.code).toBe('RATE_LIMITED');
+      expect(Number(response.headers['retry-after'])).toBeGreaterThan(0);
+    }
   });
 });

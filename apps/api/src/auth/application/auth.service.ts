@@ -4,7 +4,7 @@ import { LoginResult } from './dto/login-result.dto';
 import { RefreshResult } from './dto/refresh-result.dto';
 import { SessionSummary } from './dto/session-summary.dto';
 import {
-  AccountLockedException,
+  AuthUnavailableException,
   InvalidCredentialsException,
   RefreshTokenExpiredException,
   RefreshTokenInvalidException,
@@ -67,9 +67,10 @@ export class AuthService {
       .update(emailNormalized)
       .digest();
 
-    if (await this.attempts.isLocked(identifierHash)) {
-      throw new AccountLockedException();
-    }
+    const attempt = await this.attempts.reserve({
+      identifierHash,
+      ipHash: ctx.ipHash,
+    });
 
     const account = await this.accounts.findByEmail(emailNormalized);
 
@@ -78,41 +79,45 @@ export class AuthService {
     const hashToCheck =
       account !== null ? account.passwordHash : DUMMY_PASSWORD_HASH;
     const passwordOk = await this.hasher.verify(hashToCheck, password);
-    const allowed =
-      account !== null && passwordOk && account.disabledAt === null;
-
-    if (!allowed) {
-      await this.attempts.recordFailure(identifierHash, ctx.ipHash);
+    if (account === null || !passwordOk || account.disabledAt !== null) {
+      await this.attempts.recordFailure(attempt);
       throw new InvalidCredentialsException();
     }
-    const acct = account!;
 
     const sessionId = shortId('ses');
     const familyId = shortId('fam');
     const refreshToken = newRefreshToken();
     const expiresAt = new Date(Date.now() + REFRESH_TTL_SECONDS * 1000);
-
-    await this.sessions.create({
-      sessionId,
-      adminId: acct.id,
-      familyId,
-      refreshToken,
-      expiresAt,
-      userAgentHash: ctx.userAgentHash ?? null,
-      ipHash: ctx.ipHash,
-    });
-    await this.attempts.recordSuccess(identifierHash, ctx.ipHash);
-    await this.accounts.touchLastLogin(acct.id);
-
     const subject: Subject = {
       kind: 'MERCHANT_ADMIN',
-      id: acct.id,
-      merchantId: acct.merchantId,
+      id: account.id,
+      merchantId: account.merchantId,
     };
-    const accessToken = await this.signer.sign(subject, sessionId);
+    let accessToken: string;
+    try {
+      accessToken = await this.signer.sign(subject, sessionId);
+    } catch (cause) {
+      throw new AuthUnavailableException(cause);
+    }
+
+    const { merchantStatus } = await this.attempts.completeSuccess({
+      attempt,
+      emailNormalized,
+      account,
+      session: {
+        sessionId,
+        adminId: account.id,
+        familyId,
+        refreshToken,
+        expiresAt,
+        userAgentHash: ctx.userAgentHash ?? null,
+        ipHash: ctx.ipHash,
+      },
+    });
+
     return {
       subject,
-      merchantStatus: acct.merchantStatus,
+      merchantStatus,
       accessToken,
       refreshToken,
       expiresIn: ACCESS_TTL_SECONDS,

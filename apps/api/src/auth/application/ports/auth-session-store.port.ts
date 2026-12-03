@@ -18,8 +18,6 @@ export interface RotateSessionInput {
 }
 
 export interface AuthSessionStorePort {
-  create(input: CreateSessionInput): Promise<void>;
-
   findByToken(refreshToken: string): Promise<StoredSession | null>;
 
   rotate(current: StoredSession, input: RotateSessionInput): Promise<void>;
