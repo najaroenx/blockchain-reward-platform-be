@@ -116,6 +116,14 @@ npm run seed
 
 ถ้าต้องการคืนฐาน `reward_seed` เป็นข้อมูลตั้งต้น ให้หยุด process ที่ต่อฐานนั้นก่อน แล้วรัน `npm run seed -- --reset` หากใช้ชื่อฐานอื่น ให้ใส่ `--database` ตามชื่อที่สร้างไว้ สคริปต์ reset เฉพาะฐานที่ seed ของ NestJS เคยสร้างไว้
 
+## สร้างสกุลแต้ม
+
+`POST /v1/point-types` รับ `name`, `symbol` และ `decimals: 18` โดยต้องใช้ access token ของผู้ดูแลร้านและ header `Idempotency-Key` เมื่อรับคำขอแล้ว API คืน `202 Accepted` พร้อม `operationId` และสถานะ `REQUESTED`
+
+`POINT_TYPE_ADMISSION_ENABLED` มีค่าเริ่มต้นเป็น `false` ก่อนเปิดใช้นอกชุดทดสอบ ให้รัน migration และตรวจว่า Worker รองรับ `POINT_TYPE_CREATE` กับ Factory ที่ตรวจสอบ deployment แล้ว งานส่งธุรกรรมและยืนยันผลอยู่ใน [BE-0503](https://github.com/najaroenx/blockchain-reward-platform/issues/198)
+
+ทดสอบด้วย [Postman collection](postman/point-types.postman_collection.json) บนฐานทดสอบ ตั้ง `baseUrl` และใส่ `accessToken` จาก Login ในตัวแปร `pointTypeToken`
+
 ## Worker และ PostgreSQL
 
 ใช้ PostgreSQL ที่รัน TypeORM ถึง migration `1732600000018-WorkerAttempt` แล้ว
