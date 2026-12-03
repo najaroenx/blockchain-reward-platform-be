@@ -1,5 +1,10 @@
 import { Module } from '@nestjs/common';
 import {
+  TOKEN_VERIFIER,
+  TokenVerifierPort,
+} from '../auth/application/ports/token-verifier.port';
+import { AuthModule } from '../auth/auth.module';
+import {
   COUPON_TOKEN_VERIFIER,
   configureCouponTokenVerifier,
   CouponMerchantGuard,
@@ -9,6 +14,7 @@ import { CouponTypeRepository, CouponTypeService } from './coupon-type.service';
 import { PostgresCouponTypeRepository } from './postgres-coupon-type.repository';
 
 @Module({
+  imports: [AuthModule],
   controllers: [CouponTypeController],
   providers: [
     CouponTypeService,
@@ -16,7 +22,9 @@ import { PostgresCouponTypeRepository } from './postgres-coupon-type.repository'
     { provide: CouponTypeRepository, useClass: PostgresCouponTypeRepository },
     {
       provide: COUPON_TOKEN_VERIFIER,
-      useFactory: () => configureCouponTokenVerifier(process.env),
+      useFactory: (authVerifier: TokenVerifierPort) =>
+        configureCouponTokenVerifier(process.env, authVerifier),
+      inject: [TOKEN_VERIFIER],
     },
   ],
 })
