@@ -97,6 +97,23 @@ BuildKit ใช้ layer cache ของ builder เดิมอัตโนม�
 
 Login รับได้ 20 คำขอต่อ IP ภายใน 60 วินาทีโดยค่าเริ่มต้น ปรับได้จาก `LOGIN_IP_LIMIT` และ `LOGIN_IP_WINDOW_SECONDS` เมื่อได้ `423 ACCOUNT_LOCKED` หรือ `429 RATE_LIMITED` ให้รอตามจำนวนวินาทีใน header `Retry-After`
 
+### สร้างข้อมูลทดสอบ
+
+เปิด PostgreSQL ด้วย `make db-up` แล้วตั้ง `TEST_POSTGRES_URL` เป็น URL ของฐานทดสอบที่มีสิทธิ์สร้างฐานข้อมูล
+
+```bash
+export TEST_POSTGRES_URL='postgresql://reward:local-development-only@127.0.0.1:5432/reward'
+npm run seed
+```
+
+สคริปต์สร้างฐาน `reward_seed` และรัน TypeORM migrations ให้ ตั้ง `DATABASE_URL` ของ API ให้ชี้ที่ `reward_seed` แล้วรัน `make api` บัญชีสำหรับร้าน `ACTIVE` และ `PENDING` อยู่ใน [fixture](tests/fixtures/accounts.json)
+
+ชุดข้อมูลจาก [BE-0006](https://github.com/najaroenx/blockchain-reward-platform/issues/146) มีลูกค้าทดสอบ mock wallet และ signer ที่ปิดไว้, point type `REQUESTED` พร้อมงานใน outbox และ coupon draft สำหรับทดสอบแบบออฟไลน์
+
+รัน seed ซ้ำได้โดยเก็บข้อมูลในฐานไว้ ใช้ `npm run seed -- --database reward_seed_demo` เพื่อสร้างฐานชื่ออื่น
+
+ถ้าต้องการคืนฐาน `reward_seed` เป็นข้อมูลตั้งต้น ให้หยุด process ที่ต่อฐานนั้นก่อน แล้วรัน `npm run seed -- --reset` หากใช้ชื่อฐานอื่น ให้ใส่ `--database` ตามชื่อที่สร้างไว้ สคริปต์ reset เฉพาะฐานที่ seed ของ NestJS เคยสร้างไว้
+
 ## Worker และ PostgreSQL
 
 ใช้ PostgreSQL ที่รัน TypeORM ถึง migration `1732600000018-WorkerAttempt` แล้ว
