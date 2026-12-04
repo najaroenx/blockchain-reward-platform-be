@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { DataSource, DataSourceOptions } from 'typeorm';
+import { allEntities } from './all-entities';
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -9,7 +10,7 @@ if (!url) {
 export const dataSourceOptions: DataSourceOptions = {
   type: 'postgres',
   url,
-  entities: [__dirname + '/entities/*.entity{.ts,.js}'],
+  entities: allEntities,
   migrations: [__dirname + '/migrations/*{.ts,.js}'],
   migrationsTableName: 'typeorm_migrations',
 };

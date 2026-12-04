@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigService } from '@app/config';
+import { allEntities } from './all-entities';
 
 @Module({
   imports: [
@@ -9,7 +10,7 @@ import { ConfigService } from '@app/config';
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
         url: config.databaseUrl,
-        entities: [__dirname + '/entities/*.entity{.ts,.js}'],
+        entities: allEntities,
         synchronize: false,
         migrationsRun: false,
       }),

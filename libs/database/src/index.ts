@@ -1,4 +1,5 @@
 export * from './database.module';
+export * from './all-entities';
 export * from './entities/marketplace-projection-checkpoint.entity';
 export * from './entities/marketplace-listing-projection.entity';
 export * from './entities/merchant-admin.entity';
@@ -7,3 +8,8 @@ export * from './entities/auth-event.entity';
 export * from './entities/login-attempt.entity';
 export * from './entities/login-lockout.entity';
 export * from './entities/idempotency-key.entity';
+export * from './entities/merchant.entity';
+export * from './entities/wallet.entity';
+export * from './entities/operation.entity';
+export * from './entities/operation-step.entity';
+export * from './entities/outbox.entity';

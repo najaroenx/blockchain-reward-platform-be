@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IdempotencyKeyEntity } from '@app/database';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import {
   IdempotencyInProgressException,
   IdempotencyKeyConflictException,
@@ -10,10 +10,12 @@ import {
 
 /**
  * Idempotency-Key store, reusable across features — ported from
- * legacy-python's infrastructure/idempotency.py. No feature consumes this
- * yet (coupons is still a skeleton); when one gets its first write use
- * case, that feature should depend on this service directly the same way
- * ListingsModule/AuthModule depend on their own infra.
+ * legacy-python's infrastructure/idempotency.py. `merchants` (FEAT-01) is
+ * the first real consumer; its onboarding write must commit the
+ * idempotency row atomically with the merchant/wallet/operation rows in
+ * one transaction, hence the optional `manager` on both methods — pass the
+ * same `EntityManager` the caller's `dataSource.transaction()` handed out,
+ * or omit it to run standalone (each call its own implicit transaction).
  */
 @Injectable()
 export class IdempotencyService {
@@ -27,10 +29,14 @@ export class IdempotencyService {
     key: string,
     fingerprint: string,
     expiresAt: Date,
+    manager?: EntityManager,
   ): Promise<IdempotencyKeyEntity | null> {
-    const existing = await this.repo.findOneBy({ scope, key });
+    const repo = manager
+      ? manager.getRepository(IdempotencyKeyEntity)
+      : this.repo;
+    const existing = await repo.findOneBy({ scope, key });
     if (!existing) {
-      await this.repo.insert({
+      await repo.insert({
         id: randomUUID(),
         scope,
         key,
@@ -56,11 +62,15 @@ export class IdempotencyService {
     key: string,
     responseStatus: number,
     responseBody: Record<string, unknown>,
+    manager?: EntityManager,
   ): Promise<void> {
-    const record = await this.repo.findOneBy({ scope, key });
+    const repo = manager
+      ? manager.getRepository(IdempotencyKeyEntity)
+      : this.repo;
+    const record = await repo.findOneBy({ scope, key });
     if (!record) {
       throw new Error(`no reserved idempotency key for ${scope}:${key}`);
     }
-    await this.repo.update(record.id, { responseStatus, responseBody });
+    await repo.update(record.id, { responseStatus, responseBody });
   }
 }
