@@ -1,4 +1,9 @@
 import { IsString, MaxLength, MinLength } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
+
+const EMAIL_MAX_LENGTH = 254;
+const PASSWORD_MIN_LENGTH = 1;
+const PASSWORD_MAX_LENGTH = 256;
 
 /**
  * No @IsEmail() here on purpose — legacy-python's LoginRequest is a plain
@@ -8,12 +13,20 @@ import { IsString, MaxLength, MinLength } from 'class-validator';
  * wrong-password path (see AuthService.login's DUMMY_PASSWORD_HASH comment).
  */
 export class LoginRequestDto {
+  @ApiProperty({ example: 'owner@shop.example', maxLength: EMAIL_MAX_LENGTH })
   @IsString()
-  @MaxLength(254)
+  @MaxLength(EMAIL_MAX_LENGTH)
   email: string;
 
+  @ApiProperty({
+    format: 'password',
+    writeOnly: true,
+    example: 'correct-horse-battery-staple',
+    minLength: PASSWORD_MIN_LENGTH,
+    maxLength: PASSWORD_MAX_LENGTH,
+  })
   @IsString()
-  @MinLength(1)
-  @MaxLength(256)
+  @MinLength(PASSWORD_MIN_LENGTH)
+  @MaxLength(PASSWORD_MAX_LENGTH)
   password: string;
 }

@@ -111,6 +111,12 @@ BuildKit ใช้ layer cache ของ builder เดิมอัตโนม�
 
 ระหว่างพัฒนา `make api`, `make worker` และ `make indexer` จะเปิด Nest watch mode ให้แอปโหลดโค้ดใหม่เมื่อบันทึกไฟล์
 
+## ทดสอบ Merchant Admin Login
+
+เปิด `/docs` แล้วเรียก `POST /api/v1/auth/login` ด้วย `email` และ `password` ของบัญชีทดสอบ หรือ import [Postman collection](postman/login.postman_collection.json) แล้วตั้งค่า `baseUrl`, `loginEmail` และ `loginPassword`
+
+Login รับได้ 20 คำขอต่อ IP ภายใน 60 วินาทีโดยค่าเริ่มต้น ปรับได้จาก `LOGIN_IP_LIMIT` และ `LOGIN_IP_WINDOW_SECONDS` เมื่อได้ `423 ACCOUNT_LOCKED` หรือ `429 RATE_LIMITED` ให้รอตามจำนวนวินาทีใน header `Retry-After`
+
 ## Worker และ PostgreSQL
 
 ใช้ PostgreSQL ที่รัน TypeORM ถึง migration `1732600000018-WorkerAttempt` แล้ว

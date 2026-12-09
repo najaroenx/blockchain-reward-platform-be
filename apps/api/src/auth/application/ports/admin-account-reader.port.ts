@@ -11,6 +11,4 @@ export interface AdminAccountReaderPort {
 
   /** True if the account is disabled, or no longer exists. */
   isDisabled(adminId: string): Promise<boolean>;
-
-  touchLastLogin(adminId: string): Promise<void>;
 }

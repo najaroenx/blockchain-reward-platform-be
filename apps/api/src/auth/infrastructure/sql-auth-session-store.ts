@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AuthEventEntity, AuthSessionEntity } from '@app/database';
-import { IsNull, MoreThan, Repository } from 'typeorm';
+import { EntityManager, IsNull, MoreThan, Repository } from 'typeorm';
 import { StoredSession } from '../application/dto/stored-session.dto';
 import {
   AuthSessionStorePort,
@@ -29,8 +29,11 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
     private readonly events: Repository<AuthEventEntity>,
   ) {}
 
-  async create(input: CreateSessionInput): Promise<void> {
-    await this.sessions.insert({
+  async create(
+    input: CreateSessionInput,
+    manager: EntityManager,
+  ): Promise<void> {
+    await manager.withRepository(this.sessions).insert({
       id: input.sessionId,
       subjectKind: 'MERCHANT_ADMIN',
       merchantAdminId: input.adminId,
@@ -51,6 +54,7 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
       input.adminId,
       input.sessionId,
       input.ipHash,
+      manager.withRepository(this.events),
     );
   }
 
@@ -181,8 +185,9 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
     subjectId: string | null,
     sessionId: string | null,
     ipHash: Buffer | null,
+    events = this.events,
   ): Promise<void> {
-    await this.events.insert({
+    await events.insert({
       id: recordId('aev'),
       subjectKind,
       subjectId,

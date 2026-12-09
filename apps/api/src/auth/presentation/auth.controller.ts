@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   Post,
   Delete,
@@ -9,12 +10,33 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiResponse,
+  ApiServiceUnavailableResponse,
+  ApiTooManyRequestsResponse,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
 import { Request, Response } from 'express';
-import { AuthService, LoginContext } from '../application/auth.service';
-import { RefreshTokenInvalidException } from '../application/exceptions/auth.exceptions';
+import {
+  AuthService,
+  LoginContext,
+  REFRESH_TTL_SECONDS,
+} from '../application/auth.service';
+import {
+  AccountLockedException,
+  LoginRateLimitedException,
+  RefreshTokenInvalidException,
+} from '../application/exceptions/auth.exceptions';
 import { CurrentAuthContext } from './decorators/current-subject.decorator';
 import { LoginRequestDto } from './dto/login-request.dto';
-import { toLoginResponse, LoginResponseDto } from './dto/login-response.dto';
+import {
+  LoginErrorResponseDto,
+  LoginResponseDto,
+  toLoginResponse,
+} from './dto/login-response.dto';
 import {
   RefreshResponseDto,
   toRefreshResponse,
@@ -30,12 +52,24 @@ import { VerifiedToken } from '../application/ports/token-verifier.port';
 const REFRESH_COOKIE = 'refresh_token';
 export const COOKIE_PATH = '/api/v1/auth';
 
-function setRefreshCookie(response: Response, token: string): void {
+const retryAfterHeader = {
+  'Retry-After': {
+    description: 'Seconds until the next login attempt can be accepted.',
+    schema: { type: 'integer', minimum: 1 },
+  },
+};
+
+function setRefreshCookie(
+  response: Response,
+  token: string,
+  maxAge?: number,
+): void {
   response.cookie(REFRESH_COOKIE, token, {
     httpOnly: true,
     secure: true,
     sameSite: 'strict',
     path: COOKIE_PATH,
+    maxAge,
   });
 }
 
@@ -44,15 +78,69 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('login')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Header('Pragma', 'no-cache')
+  @ApiOperation({ summary: 'Log in as a merchant administrator' })
+  @ApiOkResponse({
+    type: LoginResponseDto,
+    headers: {
+      'Set-Cookie': {
+        description: `Refresh token in the ${REFRESH_COOKIE} cookie with HttpOnly, Secure, SameSite=Strict, Path=${COOKIE_PATH}, and Max-Age=${REFRESH_TTL_SECONDS}.`,
+        schema: { type: 'string' },
+      },
+    },
+  })
+  @ApiBadRequestResponse({
+    description: 'Invalid login request body.',
+    type: LoginErrorResponseDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'INVALID_CREDENTIALS. The email or password is invalid.',
+    type: LoginErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 423,
+    description: 'ACCOUNT_LOCKED. The login is temporarily locked.',
+    type: LoginErrorResponseDto,
+    headers: retryAfterHeader,
+  })
+  @ApiTooManyRequestsResponse({
+    description: 'RATE_LIMITED. The client reached its login request limit.',
+    type: LoginErrorResponseDto,
+    headers: retryAfterHeader,
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'AUTH_UNAVAILABLE. Access token signing is unavailable.',
+    type: LoginErrorResponseDto,
+  })
   async login(
     @Body() body: LoginRequestDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<LoginResponseDto> {
     const ctx: LoginContext = { ipHash: ipHash(request) };
-    const result = await this.authService.login(body.email, body.password, ctx);
-    setRefreshCookie(response, result.refreshToken);
-    return toLoginResponse(result);
+    try {
+      const result = await this.authService.login(
+        body.email,
+        body.password,
+        ctx,
+      );
+      setRefreshCookie(
+        response,
+        result.refreshToken,
+        REFRESH_TTL_SECONDS * 1000,
+      );
+      return toLoginResponse(result);
+    } catch (error) {
+      if (
+        error instanceof AccountLockedException ||
+        error instanceof LoginRateLimitedException
+      ) {
+        response.setHeader('Retry-After', error.retryAfterSeconds);
+      }
+      throw error;
+    }
   }
 
   @Post('refresh')
