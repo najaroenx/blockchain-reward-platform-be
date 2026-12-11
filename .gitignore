@@ -6,12 +6,15 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .import_linter_cache/
-.coverage*
 graphify-out/
+/.agents/
+/skills-lock.json
+.coverage*
 htmlcov/
 coverage.xml
 dist/
 build/
+artifacts/
 *.egg-info/
 *.db
 *.db-*
@@ -24,4 +27,3 @@ build/
 .DS_Store
 node_modules/
 .pnpm-store/
-.claude/settings.local.json
