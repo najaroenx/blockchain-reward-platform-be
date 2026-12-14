@@ -1,3 +1,10 @@
+x-database-environment: &database-environment
+  DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://reward:local-development-only@postgres:5432/reward}
+
+x-migrated-database: &migrated-database
+  migrate:
+    condition: service_completed_successfully
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -10,10 +17,61 @@ services:
     volumes:
       - reward_postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U reward -d reward"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "reward", "-d", "reward"]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  migrate:
+    build:
+      context: .
+      target: build
+    command: ["npm", "run", "migration:run"]
+    environment: *database-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      target: api
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.api
+        required: false
+    environment:
+      <<: *database-environment
+      HOST: 0.0.0.0
+      PORT: "3000"
+    ports:
+      - "127.0.0.1:${COMPOSE_API_PORT:-3000}:3000"
+    depends_on: *migrated-database
+
+  worker:
+    build:
+      context: .
+      target: worker
+    env_file:
+      - path: .env.worker
+        required: false
+    environment: *database-environment
+    depends_on: *migrated-database
+
+  indexer:
+    build:
+      context: .
+      target: indexer
+    env_file:
+      - path: .env.indexer
+        required: false
+    environment:
+      <<: *database-environment
+      PORT: "3000"
+    ports:
+      - "127.0.0.1:${COMPOSE_INDEXER_PORT:-3001}:3000"
+    depends_on: *migrated-database
 
 volumes:
   reward_postgres:

@@ -1,4 +1,5 @@
 import type { PostgresConnectionOptions } from 'typeorm/driver/postgres/PostgresConnectionOptions';
+import { allEntities } from './all-entities';
 
 export function postgresDataSourceOptions(
   url: string,
@@ -6,7 +7,7 @@ export function postgresDataSourceOptions(
   return {
     type: 'postgres',
     url,
-    entities: [__dirname + '/entities/*.entity{.ts,.js}'],
+    entities: allEntities,
     migrations: [__dirname + '/migrations/*{.ts,.js}'],
     migrationsTableName: 'typeorm_migrations',
   };

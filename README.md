@@ -18,7 +18,7 @@ Worker มี runtime สำหรับ claim, ต่ออายุ lease, ret
 
 ## ติดตั้ง
 
-รันคำสั่งจาก root ของ repo ใช้ Node.js 22, npm, Make และ Docker Compose สำหรับ PostgreSQL local
+สำหรับ Nest watch mode ให้ติดตั้ง Node.js 22, npm, Make และ Docker Compose แล้วรันคำสั่งจาก root ของ repo
 สร้าง `.env` จาก [.env.example](.env.example) ถ้ายังไม่มี ตั้ง `DATABASE_URL` และสร้างคีย์สำหรับ API ตามตัวอย่างในไฟล์
 
 [Compose ที่ root](compose.yaml) เปิด PostgreSQL ที่ `127.0.0.1:5432` และเก็บข้อมูลใน volume ของตัวเอง
@@ -30,7 +30,27 @@ make db-up
 make migrate
 ```
 
-## จัดการ PostgreSQL ด้วย Docker Compose
+## รันทั้งระบบด้วย Docker Compose
+
+สร้าง `.env` จาก [.env.example](.env.example) แล้วตั้ง `AUTH_SIGNING_PRIVATE_KEY_PEM` สำหรับ API ถ้ามี `.env.api` ค่าในไฟล์นั้นจะทับค่าของ API จาก `.env`
+ใส่ค่าจาก deployment ที่ตรวจสอบแล้วใน `.env.worker` และ `.env.indexer` ตามหัวข้อ [Worker](#worker-และ-postgresql) และ [Indexer Reader](#indexer-reader) ด้านล่าง
+ตั้ง `RPC_URL` ให้ container เข้าถึงได้ ถ้า RPC รันบนเครื่องที่ใช้ Docker Desktop ให้ใช้ `host.docker.internal` เป็น hostname
+ถ้า Worker ใช้ KMS ให้ส่ง AWS credentials ที่ Worker ใช้ได้ผ่าน `.env.worker`
+
+```bash
+docker compose up -d --build
+docker compose ps -a
+docker compose logs -f api worker indexer
+```
+
+Compose รอ PostgreSQL ผ่าน health check แล้วรัน TypeORM migrations ก่อนเริ่ม API, Worker และ Indexer คอนเทนเนอร์ `migrate` จบด้วยสถานะ `Exited (0)` เมื่อ migration สำเร็จ
+เปิด API ที่ `http://127.0.0.1:3000/docs` และ Indexer ที่ `http://127.0.0.1:3001/` เปลี่ยนพอร์ตฝั่งเครื่องผ่าน `COMPOSE_API_PORT` และ `COMPOSE_INDEXER_PORT` ใน `.env` ได้
+แอปใน Compose ใช้ฐาน `reward` ที่ `postgres:5432` โดยค่าเริ่มต้น ตั้ง `COMPOSE_DATABASE_URL` ใน `.env` เพื่อเลือก URL ที่ container เข้าถึงได้ ค่า `DATABASE_URL` ใน `.env` ใช้กับคำสั่งที่รันบนเครื่อง
+
+หากต้องการรัน API กับ PostgreSQL ก่อนตั้งค่า RPC ให้ใช้ `docker compose up -d --build api`
+ใช้ `docker compose down` เพื่อหยุดทั้งชุดและเก็บ volume ของ PostgreSQL ไว้
+
+## รันเฉพาะ PostgreSQL ด้วย Docker Compose
 
 รันคำสั่งเหล่านี้จาก root เพื่อเปิด PostgreSQL ตรวจสถานะ และดู log
 
@@ -40,7 +60,7 @@ docker compose ps postgres
 docker compose logs --tail=50 postgres
 ```
 
-หยุด PostgreSQL และเก็บ volume ไว้ด้วย `docker compose down` หรือ `make db-down`
+หยุดเฉพาะ PostgreSQL และเก็บ volume ไว้ด้วย `make db-down`
 
 ## Migration (TypeORM)
 
