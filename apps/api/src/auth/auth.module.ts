@@ -24,6 +24,7 @@ import {
   TOKEN_SIGNER,
   TokenSignerPort,
 } from './application/ports/token-signer.port';
+import { TOKEN_VERIFIER } from './application/ports/token-verifier.port';
 import { Argon2PasswordHasher } from './infrastructure/hashing/argon2-password-hasher';
 import { SqlAdminAccountReader } from './infrastructure/sql-admin-account-reader';
 import { SqlAuthSessionStore } from './infrastructure/sql-auth-session-store';
@@ -52,6 +53,7 @@ registerException(SessionCompromisedException, 401, 'SESSION_COMPROMISED');
     ]),
   ],
   controllers: [AuthController],
+  exports: [TOKEN_VERIFIER],
   providers: [
     SqlAdminAccountReader,
     SqlAuthSessionStore,

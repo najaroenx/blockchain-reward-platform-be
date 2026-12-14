@@ -7,6 +7,7 @@ import { DataSource } from 'typeorm';
 import { MerchantAdminEntity } from '@app/database';
 import { Argon2PasswordHasher } from '../src/auth/infrastructure/hashing/argon2-password-hasher';
 import { AppModule } from './../src/app.module';
+import { formatThaiDate } from '../src/coupon-types/coupon-type.dto';
 
 const PASSWORD = 'correct-horse-battery-staple';
 
@@ -38,9 +39,20 @@ describe('Auth (e2e)', () => {
   const limitedEmail = `limited-${randomUUID()}@shop.co.th`;
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      COUPON_JWT_PUBLIC_KEY_FILE: undefined,
+      COUPON_JWT_ISSUER: undefined,
+      COUPON_JWT_AUDIENCE: undefined,
+    });
+    let moduleFixture: TestingModule;
+    try {
+      moduleFixture = await Test.createTestingModule({
+        imports: [AppModule],
+      }).compile();
+    } finally {
+      env.restore();
+    }
     app = moduleFixture.createNestApplication();
     await app.init();
     dataSource = app.get(DataSource);
@@ -140,6 +152,43 @@ describe('Auth (e2e)', () => {
     expect(cookie).toEqual(
       expect.arrayContaining([expect.stringContaining('Max-Age=2592000')]),
     );
+  });
+
+  it('accepts Login tokens for coupon types and checks merchant and session state', async () => {
+    const login = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ email, password: PASSWORD })
+      .expect(200);
+    const authorization = `Bearer ${login.body.accessToken}`;
+    const couponTypes = await request(app.getHttpServer())
+      .get('/v1/coupon-types')
+      .set('Authorization', authorization)
+      .expect(200);
+    expect(couponTypes.body).toEqual({ couponTypes: [] });
+
+    const pending = await request(app.getHttpServer())
+      .post('/v1/coupon-types')
+      .set('Authorization', authorization)
+      .set('Idempotency-Key', randomUUID())
+      .send({
+        name: 'Test coupon type',
+        faceValue: '100',
+        totalSupply: 1,
+        startsAt: formatThaiDate(new Date(Date.now() + 60_000)),
+        expiresAt: formatThaiDate(new Date(Date.now() + 120_000)),
+      })
+      .expect(422);
+    expect(pending.body.error.code).toBe('MERCHANT_WALLET_NOT_READY');
+
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/logout')
+      .set('Authorization', authorization)
+      .expect(204);
+    const revoked = await request(app.getHttpServer())
+      .get('/v1/coupon-types')
+      .set('Authorization', authorization)
+      .expect(401);
+    expect(revoked.body.error.code).toBe('UNAUTHORIZED');
   });
 
   it('uses the same credentials error for unknown, wrong, and disabled credentials', async () => {
