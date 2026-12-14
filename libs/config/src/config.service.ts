@@ -29,6 +29,10 @@ export class ConfigService {
     return this.env.PORT;
   }
 
+  get trustedProxyAddresses(): string[] {
+    return this.env.TRUSTED_PROXY_ADDRESSES;
+  }
+
   get loginIpLimit(): number {
     return this.env.LOGIN_IP_LIMIT;
   }

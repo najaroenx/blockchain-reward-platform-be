@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 
 export const FORBIDDEN_FOR_API = ['KMS_KEY_ARN', 'KMS_REGION'] as const;
@@ -9,6 +10,18 @@ const Environment = z.enum(['development', 'test', 'production']);
 
 const databaseUrlIsPostgres = (value: string) =>
   value.startsWith('postgres://') || value.startsWith('postgresql://');
+
+function isProxyAddress(value: string): boolean {
+  const [address, prefix, extra] = value.split('/');
+  const version = isIP(address);
+  if (version === 0 || extra !== undefined) return false;
+  if (prefix === undefined) return true;
+
+  const maxPrefix = version === 4 ? 32 : 128;
+  return (
+    /^\d+$/.test(prefix) && Number(prefix) > 0 && Number(prefix) <= maxPrefix
+  );
+}
 
 export const ApiEnvSchema = z
   .object({
@@ -25,6 +38,17 @@ export const ApiEnvSchema = z
     POINT_TYPE_ADMISSION_ENABLED: z.enum(['true', 'false']).default('false'),
     HOST: z.string().default('127.0.0.1'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    TRUSTED_PROXY_ADDRESSES: z
+      .string()
+      .trim()
+      .default('')
+      .transform((value) =>
+        value === '' ? [] : value.split(',').map((address) => address.trim()),
+      )
+      .refine(
+        (addresses) => addresses.every(isProxyAddress),
+        'Expected comma-separated proxy IP addresses or CIDR ranges',
+      ),
     LOGIN_IP_LIMIT: z.coerce
       .number()
       .int()

@@ -119,6 +119,8 @@ BuildKit ใช้ layer cache ของ builder เดิมอัตโนม�
 
 Login รับได้ 20 คำขอต่อ IP ภายใน 60 วินาทีโดยค่าเริ่มต้น ปรับได้จาก `LOGIN_IP_LIMIT` และ `LOGIN_IP_WINDOW_SECONDS` เมื่อได้ `423 ACCOUNT_LOCKED` หรือ `429 RATE_LIMITED` ให้รอตามจำนวนวินาทีใน header `Retry-After`
 
+ถ้า API อยู่หลัง reverse proxy ให้ตั้ง `TRUSTED_PROXY_ADDRESSES` เป็น IP หรือ CIDR ของ proxy ที่เชื่อถือได้ คั่นด้วยจุลภาค และให้ proxy กำหนด `X-Forwarded-For` จาก IP ต้นทางที่ตรวจสอบได้ สำหรับการเรียก API โดยตรงให้เว้นค่านี้ว่างไว้ ระบบจะนับตาม IP ที่เชื่อมต่อเข้ามา
+
 ### สร้างข้อมูลทดสอบ
 
 เปิด PostgreSQL ด้วย `make db-up` แล้วตั้ง `TEST_POSTGRES_URL` เป็น URL ของฐานทดสอบที่มีสิทธิ์สร้างฐานข้อมูล
