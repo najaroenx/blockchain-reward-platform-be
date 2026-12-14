@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
+import { DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECONDS } from '@app/config';
 import {
   AuthEventEntity,
   AuthSessionEntity,
@@ -132,6 +133,7 @@ describe('Auth infrastructure (e2e)', () => {
       ),
       hasher,
       signer,
+      DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECONDS,
     );
   }
 

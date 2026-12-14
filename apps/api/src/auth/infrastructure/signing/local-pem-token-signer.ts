@@ -7,8 +7,12 @@ import { signToken } from './jwt';
 export class LocalPemTokenSigner implements TokenSignerPort {
   constructor(private readonly privateKey: KeyObject) {}
 
-  async sign(subject: Subject, sessionId: string): Promise<string> {
-    return signToken(subject, sessionId, (signingInput) => {
+  async sign(
+    subject: Subject,
+    sessionId: string,
+    expiresInSeconds: number,
+  ): Promise<string> {
+    return signToken(subject, sessionId, expiresInSeconds, (signingInput) => {
       const signer = createSign('SHA256');
       signer.update(signingInput);
       signer.end();

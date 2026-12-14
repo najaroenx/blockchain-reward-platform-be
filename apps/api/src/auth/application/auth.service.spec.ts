@@ -28,6 +28,7 @@ import { StoredSession } from './dto/stored-session.dto';
 
 const PASSWORD = 'correct-horse-battery-staple';
 const IP = Buffer.alloc(32, 1);
+const ACCESS_TOKEN_TTL_SECONDS = 3_600;
 
 class FakeAdminAccountReader implements AdminAccountReaderPort {
   readonly accounts = new Map<string, AdminAccount>();
@@ -190,7 +191,14 @@ function buildService() {
   const attempts = new FakeLoginAttemptTracker(sessions, accounts);
   const hasher = new FakePasswordHasher();
   const signer = new FakeTokenSigner();
-  const service = new AuthService(accounts, sessions, attempts, hasher, signer);
+  const service = new AuthService(
+    accounts,
+    sessions,
+    attempts,
+    hasher,
+    signer,
+    ACCESS_TOKEN_TTL_SECONDS,
+  );
   return { service, accounts, sessions, attempts, hasher, signer };
 }
 
@@ -216,6 +224,30 @@ describe('AuthService', () => {
     expect(result.subject.id).toBe('adm_1');
     expect(result.merchantStatus).toBe('PENDING');
     expect(result.accessToken.startsWith('MERCHANT_ADMIN:adm_1:')).toBe(true);
+  });
+
+  it('uses the same configured access-token lifetime for signing and responses on login and refresh', async () => {
+    const { service, accounts, signer } = buildService();
+    seedAdmin(accounts);
+    const sign = jest.spyOn(signer, 'sign');
+
+    const login = await service.login('owner@shop.co.th', PASSWORD, CTX);
+    const refresh = await service.refresh(login.refreshToken, IP);
+
+    expect(login.expiresIn).toBe(ACCESS_TOKEN_TTL_SECONDS);
+    expect(refresh.expiresIn).toBe(ACCESS_TOKEN_TTL_SECONDS);
+    expect(sign).toHaveBeenNthCalledWith(
+      1,
+      login.subject,
+      expect.any(String),
+      ACCESS_TOKEN_TTL_SECONDS,
+    );
+    expect(sign).toHaveBeenNthCalledWith(
+      2,
+      refresh.subject,
+      expect.any(String),
+      ACCESS_TOKEN_TTL_SECONDS,
+    );
   });
 
   it('does not create a session or record a success if signing fails', async () => {

@@ -17,7 +17,6 @@ import { LoginAttemptTrackerPort } from './ports/login-attempt-tracker.port';
 import { PasswordHasherPort } from './ports/password-hasher.port';
 import { TokenSignerPort } from './ports/token-signer.port';
 
-export const ACCESS_TTL_SECONDS = 900;
 export const REFRESH_TTL_SECONDS = 60 * 60 * 24 * 30;
 
 // A syntactically valid argon2id PHC string with no real credential behind it. `login` always
@@ -53,6 +52,7 @@ export class AuthService {
     private readonly attempts: LoginAttemptTrackerPort,
     private readonly hasher: PasswordHasherPort,
     private readonly signer: TokenSignerPort,
+    private readonly accessTokenTtlSeconds: number,
   ) {}
 
   async login(
@@ -95,7 +95,11 @@ export class AuthService {
     };
     let accessToken: string;
     try {
-      accessToken = await this.signer.sign(subject, sessionId);
+      accessToken = await this.signer.sign(
+        subject,
+        sessionId,
+        this.accessTokenTtlSeconds,
+      );
     } catch (cause) {
       throw new AuthUnavailableException(cause);
     }
@@ -120,7 +124,7 @@ export class AuthService {
       merchantStatus,
       accessToken,
       refreshToken,
-      expiresIn: ACCESS_TTL_SECONDS,
+      expiresIn: this.accessTokenTtlSeconds,
     };
   }
 
@@ -183,12 +187,16 @@ export class AuthService {
     });
 
     const subject: Subject = { kind: 'MERCHANT_ADMIN', id: adminId };
-    const accessToken = await this.signer.sign(subject, nextSessionId);
+    const accessToken = await this.signer.sign(
+      subject,
+      nextSessionId,
+      this.accessTokenTtlSeconds,
+    );
     return {
       subject,
       accessToken,
       refreshToken: nextRefreshToken,
-      expiresIn: ACCESS_TTL_SECONDS,
+      expiresIn: this.accessTokenTtlSeconds,
     };
   }
 

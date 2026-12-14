@@ -33,6 +33,10 @@ export class ConfigService {
     return this.env.LOGIN_IP_WINDOW_SECONDS;
   }
 
+  get authAccessTokenTtlSeconds(): number {
+    return this.env.AUTH_ACCESS_TOKEN_TTL_SECONDS;
+  }
+
   get authSigningKeyId(): string | undefined {
     return this.env.AUTH_SIGNING_KEY_ID;
   }

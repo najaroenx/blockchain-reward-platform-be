@@ -18,6 +18,7 @@ const SUBJECT: Subject = {
   merchantId: 'mch_1',
 };
 const SESSION_ID = 'ses_abc123';
+const ACCESS_TOKEN_TTL_SECONDS = 3_600;
 
 /**
  * A fake KMSClient backed by a real local EC key, so KmsTokenSigner's DER
@@ -83,7 +84,11 @@ describe.each([
 ])('%s signing adapter', (_name, build) => {
   it('signs a token the matching verifier accepts, round-tripping subject and session', async () => {
     const { signer, verifier } = build();
-    const token = await signer.sign(SUBJECT, SESSION_ID);
+    const token = await signer.sign(
+      SUBJECT,
+      SESSION_ID,
+      ACCESS_TOKEN_TTL_SECONDS,
+    );
 
     const verified = await verifier.verify(token);
 
@@ -91,9 +96,40 @@ describe.each([
     expect(verified.sessionId).toBe(SESSION_ID);
   });
 
+  it('writes the requested lifetime into the signed claims', async () => {
+    const now = 1_800_000_000;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1_000);
+    try {
+      const { signer, verifier } = build();
+      const token = await signer.sign(
+        SUBJECT,
+        SESSION_ID,
+        ACCESS_TOKEN_TTL_SECONDS,
+      );
+      const [, payload] = token.split('.');
+      const claims: unknown = JSON.parse(
+        Buffer.from(payload, 'base64url').toString('utf8'),
+      );
+
+      expect(claims).toMatchObject({
+        iat: now,
+        exp: now + ACCESS_TOKEN_TTL_SECONDS,
+      });
+      await expect(verifier.verify(token)).resolves.toMatchObject({
+        sessionId: SESSION_ID,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('rejects a token whose signature was tampered with', async () => {
     const { signer, verifier } = build();
-    const token = await signer.sign(SUBJECT, SESSION_ID);
+    const token = await signer.sign(
+      SUBJECT,
+      SESSION_ID,
+      ACCESS_TOKEN_TTL_SECONDS,
+    );
     const [header, payload, signature] = token.split('.');
     const tamperedChar = signature[0] === 'A' ? 'B' : 'A';
     const tampered = `${header}.${payload}.${tamperedChar}${signature.slice(
@@ -117,7 +153,11 @@ it('rejects a token signed by one key when verified against an unrelated key', a
   const { signer } = buildLocalAdapters();
   const { verifier: unrelatedVerifier } = buildLocalAdapters();
 
-  const token = await signer.sign(SUBJECT, SESSION_ID);
+  const token = await signer.sign(
+    SUBJECT,
+    SESSION_ID,
+    ACCESS_TOKEN_TTL_SECONDS,
+  );
 
   await expect(unrelatedVerifier.verify(token)).rejects.toBeInstanceOf(
     TokenVerificationErrorException,
