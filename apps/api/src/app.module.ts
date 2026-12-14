@@ -11,10 +11,20 @@ import { LoggingModule } from '@app/logging';
 import { DatabaseModule } from '@app/database';
 import { AuthModule } from './auth/auth.module';
 import { CouponTypeModule } from './coupon-types/coupon-type.module';
+import { CouponTypesModule } from './coupon-types/coupon-types.module';
 import { CouponsModule } from './coupons/coupons.module';
+import { CustomersModule } from './customers/customers.module';
+import { DepositsModule } from './deposits/deposits.module';
 import { HealthModule } from './health/health.module';
 import { IdempotencyModule } from './idempotency/idempotency.module';
 import { ListingsModule } from './listings/listings.module';
+import { MerchantsModule } from './merchants/merchants.module';
+import { OperationsModule } from './operations/operations.module';
+import { PointBalancesModule } from './point-balances/point-balances.module';
+import { PointTransfersModule } from './point-transfers/point-transfers.module';
+import { PointTypesModule } from './point-types/point-types.module';
+import { PurchasesModule } from './purchases/purchases.module';
+import { WebhooksModule } from './webhooks/webhooks.module';
 import { ErrorEnvelopeFilter } from './common/http/error-envelope.filter';
 import { RequestIdMiddleware } from './common/http/request-id.middleware';
 
@@ -27,8 +37,18 @@ import { RequestIdMiddleware } from './common/http/request-id.middleware';
     ListingsModule,
     AuthModule,
     IdempotencyModule,
+    CouponTypesModule,
     CouponsModule,
     CouponTypeModule,
+    CustomersModule,
+    DepositsModule,
+    MerchantsModule,
+    OperationsModule,
+    PointBalancesModule,
+    PointTransfersModule,
+    PointTypesModule,
+    PurchasesModule,
+    WebhooksModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: ErrorEnvelopeFilter },
