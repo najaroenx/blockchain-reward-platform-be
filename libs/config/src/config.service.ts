@@ -17,6 +17,10 @@ export class ConfigService {
     return this.env.APP_ENV;
   }
 
+  get pointTypeAdmissionEnabled(): boolean {
+    return this.env.POINT_TYPE_ADMISSION_ENABLED === 'true';
+  }
+
   get host(): string {
     return this.env.HOST;
   }

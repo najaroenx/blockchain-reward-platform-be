@@ -22,6 +22,7 @@ import { MerchantsModule } from './merchants/merchants.module';
 import { OperationsModule } from './operations/operations.module';
 import { PointBalancesModule } from './point-balances/point-balances.module';
 import { PointTransfersModule } from './point-transfers/point-transfers.module';
+import { PointTypeModule } from './point-type/point-type.module';
 import { PointTypesModule } from './point-types/point-types.module';
 import { PurchasesModule } from './purchases/purchases.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
@@ -46,6 +47,7 @@ import { RequestIdMiddleware } from './common/http/request-id.middleware';
     OperationsModule,
     PointBalancesModule,
     PointTransfersModule,
+    PointTypeModule,
     PointTypesModule,
     PurchasesModule,
     WebhooksModule,

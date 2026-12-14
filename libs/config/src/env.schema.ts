@@ -22,6 +22,7 @@ export const ApiEnvSchema = z
       .enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal'])
       .default('info'),
     APP_ENV: Environment.default('development'),
+    POINT_TYPE_ADMISSION_ENABLED: z.enum(['true', 'false']).default('false'),
     HOST: z.string().default('127.0.0.1'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     LOGIN_IP_LIMIT: z.coerce
