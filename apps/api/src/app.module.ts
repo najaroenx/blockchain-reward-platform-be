@@ -2,11 +2,13 @@ import {
   MiddlewareConsumer,
   Module,
   NestModule,
+  OnModuleInit,
   ValidationPipe,
 } from '@nestjs/common';
-import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { APP_FILTER, APP_PIPE, HttpAdapterHost } from '@nestjs/core';
 import * as cookieParser from 'cookie-parser';
-import { AppConfigModule } from '@app/config';
+import type { Express } from 'express';
+import { AppConfigModule, ConfigService } from '@app/config';
 import { LoggingModule } from '@app/logging';
 import { DatabaseModule } from '@app/database';
 import { AuthModule } from './auth/auth.module';
@@ -62,7 +64,17 @@ import { RequestIdMiddleware } from './common/http/request-id.middleware';
     },
   ],
 })
-export class AppModule implements NestModule {
+export class AppModule implements NestModule, OnModuleInit {
+  constructor(
+    private readonly adapterHost: HttpAdapterHost,
+    private readonly config: ConfigService,
+  ) {}
+
+  onModuleInit(): void {
+    const express = this.adapterHost.httpAdapter.getInstance<Express>();
+    express.set('trust proxy', this.config.trustedProxyAddresses);
+  }
+
   configure(consumer: MiddlewareConsumer): void {
     consumer.apply(cookieParser(), RequestIdMiddleware).forRoutes('*');
   }

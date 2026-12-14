@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Test, TestingModule } from '@nestjs/testing';
+import { Test } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import * as request from 'supertest';
@@ -28,6 +28,25 @@ function extractRefreshCookie(setCookieHeader: string[] | undefined): string {
   return decodeURIComponent(value);
 }
 
+async function createAuthApp(overrides: NodeJS.ProcessEnv = {}) {
+  const env = jest.replaceProperty(process, 'env', {
+    ...process.env,
+    COUPON_JWT_PUBLIC_KEY_FILE: undefined,
+    COUPON_JWT_ISSUER: undefined,
+    COUPON_JWT_AUDIENCE: undefined,
+    TRUSTED_PROXY_ADDRESSES: undefined,
+    ...overrides,
+  });
+  try {
+    const fixture = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    return fixture.createNestApplication();
+  } finally {
+    env.restore();
+  }
+}
+
 describe('Auth (e2e)', () => {
   let app: INestApplication;
   let dataSource: DataSource;
@@ -39,21 +58,7 @@ describe('Auth (e2e)', () => {
   const limitedEmail = `limited-${randomUUID()}@shop.co.th`;
 
   beforeAll(async () => {
-    const env = jest.replaceProperty(process, 'env', {
-      ...process.env,
-      COUPON_JWT_PUBLIC_KEY_FILE: undefined,
-      COUPON_JWT_ISSUER: undefined,
-      COUPON_JWT_AUDIENCE: undefined,
-    });
-    let moduleFixture: TestingModule;
-    try {
-      moduleFixture = await Test.createTestingModule({
-        imports: [AppModule],
-      }).compile();
-    } finally {
-      env.restore();
-    }
-    app = moduleFixture.createNestApplication();
+    app = await createAuthApp();
     await app.init();
     dataSource = app.get(DataSource);
 
@@ -385,6 +390,34 @@ describe('Auth (e2e)', () => {
     for (const response of responses.filter(({ status }) => status === 429)) {
       expect(response.body.error.code).toBe('RATE_LIMITED');
       expect(Number(response.headers['retry-after'])).toBeGreaterThan(0);
+    }
+
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .set('X-Forwarded-For', '192.0.2.10')
+      .send({ email: limitedEmail, password: 'wrong-password' })
+      .expect(429);
+  });
+
+  it('limits each client separately when requests come from a trusted proxy', async () => {
+    const proxyApp = await createAuthApp({
+      TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
+      LOGIN_IP_LIMIT: '1',
+    });
+    try {
+      await proxyApp.init();
+      const login = (clientIp: string) =>
+        request(proxyApp.getHttpServer())
+          .post('/api/v1/auth/login')
+          .set('X-Forwarded-For', clientIp)
+          .send({ email: limitedEmail, password: 'wrong-password' });
+
+      await login('192.0.2.10').expect(401);
+      const limited = await login('192.0.2.10').expect(429);
+      expect(limited.body.error.code).toBe('RATE_LIMITED');
+      await login('192.0.2.11').expect(401);
+    } finally {
+      await proxyApp.close();
     }
   });
 });
