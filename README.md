@@ -116,6 +116,20 @@ npm run seed
 
 ถ้าต้องการคืนฐาน `reward_seed` เป็นข้อมูลตั้งต้น ให้หยุด process ที่ต่อฐานนั้นก่อน แล้วรัน `npm run seed -- --reset` หากใช้ชื่อฐานอื่น ให้ใส่ `--database` ตามชื่อที่สร้างไว้ สคริปต์ reset เฉพาะฐานที่ seed ของ NestJS เคยสร้างไว้
 
+### PostgreSQL stack regression
+
+Use a disposable local PostgreSQL instance and an account with `CREATEDB`.
+Set `TEST_STACK_POSTGRES_URL` to run the suite. It creates and removes uniquely
+named databases to verify seed ownership, refreshed token access, and rollback.
+
+```bash
+export TEST_STACK_POSTGRES_URL='postgresql://USER:PASSWORD@127.0.0.1:PORT/postgres'
+npm run test:e2e:api -- --runInBand stack-regression.e2e-spec.ts
+```
+
+Resolve point types awaiting business configuration before reverting migration
+0027. A blocked rollback preserves the drafts and the migration record.
+
 ## สร้างสกุลแต้ม
 
 `POST /v1/point-types` รับ `name`, `symbol` และ `decimals: 18` โดยต้องใช้ access token ของผู้ดูแลร้านและ header `Idempotency-Key` เมื่อรับคำขอแล้ว API คืน `202 Accepted` พร้อม `operationId` และสถานะ `REQUESTED`

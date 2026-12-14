@@ -29,10 +29,17 @@ export class PointTypeDraftBusiness1732600000027 implements MigrationInterface {
 
   async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-      ALTER TABLE point_type
-        ALTER COLUMN business_model SET NOT NULL,
-        DROP CONSTRAINT ck_point_type_business_config,
-        ADD CONSTRAINT ck_point_type_business_config CHECK (${configuredBusiness})
+      DO $$
+      BEGIN
+        LOCK TABLE point_type IN ACCESS EXCLUSIVE MODE;
+        IF EXISTS (SELECT 1 FROM point_type WHERE business_model IS NULL) THEN
+          RAISE EXCEPTION 'Cannot revert migration 0027: point type drafts without business configuration exist';
+        END IF;
+        ALTER TABLE point_type
+          ALTER COLUMN business_model SET NOT NULL,
+          DROP CONSTRAINT ck_point_type_business_config,
+          ADD CONSTRAINT ck_point_type_business_config CHECK (${configuredBusiness});
+      END $$;
     `);
   }
 }

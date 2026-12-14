@@ -56,13 +56,12 @@ export class SqlAdminAccountReader implements AdminAccountReaderPort {
     };
   }
 
-  async isDisabled(adminId: string): Promise<boolean> {
-    const rows: Array<{ disabled_at: Date | null }> =
-      await this.dataSource.query(
-        `SELECT disabled_at FROM merchant_admin WHERE id = $1`,
-        [adminId],
-      );
-    return rows.length === 0 || rows[0].disabled_at !== null;
+  async findEnabledMerchantId(adminId: string): Promise<string | null> {
+    const rows: Array<{ merchant_id: string }> = await this.dataSource.query(
+      `SELECT merchant_id FROM merchant_admin WHERE id = $1 AND disabled_at IS NULL`,
+      [adminId],
+    );
+    return rows[0]?.merchant_id ?? null;
   }
 
   async touchLastLogin(adminId: string, manager: EntityManager): Promise<void> {
