@@ -41,8 +41,12 @@ class FakeAdminAccountReader implements AdminAccountReaderPort {
     return this.accounts.get(emailNormalized) ?? null;
   }
 
-  async isDisabled(adminId: string): Promise<boolean> {
-    return this.disabledIds.has(adminId);
+  async findEnabledMerchantId(adminId: string): Promise<string | null> {
+    if (this.disabledIds.has(adminId)) return null;
+    return (
+      [...this.accounts.values()].find((account) => account.id === adminId)
+        ?.merchantId ?? null
+    );
   }
 
   async touchLastLogin(adminId: string): Promise<void> {
@@ -236,6 +240,7 @@ describe('AuthService', () => {
 
     expect(login.expiresIn).toBe(ACCESS_TOKEN_TTL_SECONDS);
     expect(refresh.expiresIn).toBe(ACCESS_TOKEN_TTL_SECONDS);
+    expect(refresh.subject.merchantId).toBe('mch_1');
     expect(sign).toHaveBeenNthCalledWith(
       1,
       login.subject,

@@ -170,7 +170,8 @@ export class AuthService {
     // access tokens for up to REFRESH_TTL_SECONDS. Revoke every session of the account, not
     // only this family, so its other devices stop too. Same commit requirement as the reuse
     // branch above.
-    if (await this.accounts.isDisabled(adminId)) {
+    const merchantId = await this.accounts.findEnabledMerchantId(adminId);
+    if (merchantId === null) {
       await this.sessions.revokeAllForAdmin(adminId, 'ADMIN_REVOKED');
       throw new RefreshTokenRevokedException();
     }
@@ -186,7 +187,11 @@ export class AuthService {
       ipHash,
     });
 
-    const subject: Subject = { kind: 'MERCHANT_ADMIN', id: adminId };
+    const subject: Subject = {
+      kind: 'MERCHANT_ADMIN',
+      id: adminId,
+      merchantId,
+    };
     const accessToken = await this.signer.sign(
       subject,
       nextSessionId,

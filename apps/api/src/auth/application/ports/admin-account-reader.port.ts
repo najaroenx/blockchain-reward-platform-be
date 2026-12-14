@@ -9,6 +9,6 @@ export interface AdminAccount {
 export interface AdminAccountReaderPort {
   findByEmail(emailNormalized: string): Promise<AdminAccount | null>;
 
-  /** True if the account is disabled, or no longer exists. */
-  isDisabled(adminId: string): Promise<boolean>;
+  /** Returns null if the account is disabled or no longer exists. */
+  findEnabledMerchantId(adminId: string): Promise<string | null>;
 }
