@@ -270,6 +270,30 @@ Indexer ใช้ `CouponTypeCreated` เพื่อยืนยัน operatio
 TEST_POSTGRES_URL='postgresql://USER:PASSWORD@localhost:5432/TEST_DB' npm run test:e2e:worker -- --runInBand
 ```
 
+## ทดสอบ THB Mint บน local
+
+ใช้ [contract revision 1dc42d5](https://github.com/corp-ais/blockchain-coupon-marketplace-loyalty/tree/1dc42d555046830c7320e46052696f62ab380dad)
+รัน `npm ci`, `npm run compile` และ `npx hardhat node --hostname 127.0.0.1` ใน repo ของ contract
+จากนั้นใช้ PostgreSQL ฐานทดสอบใหม่ ตั้ง `DATABASE_URL` แล้วรันจาก repo ของ backend
+
+```bash
+npm run migration:run
+TEST_POSTGRES_URL="$DATABASE_URL" \
+TEST_THB_RPC_URL=http://127.0.0.1:8545 \
+TEST_THB_ARTIFACT=../blockchain-coupon-marketplace-loyalty/artifacts/contracts/THB.sol/THB.json \
+npm run test:e2e:worker -- --runInBand thb-mint-chain.e2e-spec.ts
+```
+
+เทส deploy THB แบบ 18 decimals สร้าง minter ชั่วคราว และ seed หลักฐานการจ่ายใน PostgreSQL
+Worker มองหางาน `thb.mint.v1` ของรายการ `CONFIRMED` และอ่านยอดกับ wallet ของเจ้าของรายการจากฐานข้อมูล
+Indexer ตรวจ `Mint` กับ `Transfer` จาก zero address ในธุรกรรมเดียวกัน แล้วเขียน ledger และ `MINTED` หลังผ่าน finality
+การรับเงินจริงและตั้งคิวจาก webhook อยู่ใน [#237](https://github.com/najaroenx/blockchain-reward-platform/issues/237)
+
+หากเปิด Worker เอง ให้ตั้ง `RPC_URL`, `CHAIN_ID`, `THB_CONTRACT_ADDRESS`,
+`THB_CONTRACT_RUNTIME_HASH` และ `THB_MINT_LOCAL_PRIVATE_KEY` สำหรับ Hardhat พร้อม signer ที่เปิดใช้งานในตาราง `signer`
+Indexer ใช้ `INDEXER_CONTRACT_ABI=THB`, `INDEXER_THB_MINT_ENABLED=true`, address และ block anchor ของ deployment เดียวกัน
+signer ของ THB ในรอบนี้รองรับ local chain `1337` หรือ `31337`
+
 ## Indexer Reader
 
 รัน TypeORM migrations บน PostgreSQL แล้วตั้งค่าจาก deployment ที่ตรวจสอบแล้ว
