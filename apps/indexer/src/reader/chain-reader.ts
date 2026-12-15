@@ -53,6 +53,27 @@ export class ChainReader {
     return quantity.parse(await this.request('eth_blockNumber', [], signal));
   }
 
+  async callAt(
+    to: string,
+    data: string,
+    blockHash: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    return z
+      .string()
+      .regex(/^0x(?:[0-9a-f]{2})+$/i)
+      .parse(
+        await this.request(
+          'eth_call',
+          [
+            { to, data },
+            { blockHash, requireCanonical: true },
+          ],
+          signal,
+        ),
+      );
+  }
+
   async block(number: number, signal: AbortSignal): Promise<ChainBlock> {
     const value = await this.request(
       'eth_getBlockByNumber',
