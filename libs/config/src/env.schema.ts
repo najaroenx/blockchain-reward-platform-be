@@ -64,6 +64,8 @@ export const ApiEnvSchema = z
       .int()
       .positive()
       .default(DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECONDS),
+    MERCHANT_WALLET_KMS_REGION: z.string().trim().min(1).optional(),
+    MERCHANT_SIGNUP_IP_LIMIT: z.coerce.number().int().positive().default(30),
     // Auth JWT signing — deliberately named apart from the worker's
     // KMS_KEY_ARN/KMS_REGION (transaction signing), which FORBIDDEN_FOR_API
     // below keeps out of this role entirely. A different KMS key/purpose.

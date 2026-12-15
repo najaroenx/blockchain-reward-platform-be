@@ -1,22 +1,9 @@
 import { MerchantNotFoundException } from './exceptions/merchant.exceptions';
 import { GetMerchantUseCase } from './get-merchant.use-case';
-import {
-  MerchantRepositoryPort,
-  MerchantView,
-  OnboardMerchantResult,
-  OnboardMerchantWrite,
-} from './ports/merchant-repository.port';
+import { MerchantView } from './ports/merchant-repository.port';
 
-class FakeMerchantRepository implements MerchantRepositoryPort {
+class FakeMerchantRepository {
   readonly byId = new Map<string, MerchantView>();
-
-  async onboard(input: OnboardMerchantWrite): Promise<OnboardMerchantResult> {
-    return {
-      replay: false,
-      responseStatus: input.responseStatus,
-      responseBody: input.responseBody,
-    };
-  }
 
   async findById(merchantId: string): Promise<MerchantView | null> {
     return this.byId.get(merchantId) ?? null;

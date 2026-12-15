@@ -336,14 +336,14 @@ BEGIN
                            topic0, topics, data, block_timestamp)
   VALUES ('acc_ce_1', 1001, '0x' || repeat('bb', 32), '0x' || repeat('ab', 32), 0,
           '0x' || repeat('aa', 20), '0x' || repeat('00', 32), '[]', '\x00', now())
-  ON CONFLICT (tx_hash, log_index) DO NOTHING;
+  ON CONFLICT (tx_hash, log_index) WHERE orphaned_at IS NULL DO NOTHING;
   GET DIAGNOSTICS n1 = ROW_COUNT;
 
   INSERT INTO chain_event (id, block_number, block_hash, tx_hash, log_index, address,
                            topic0, topics, data, block_timestamp)
   VALUES ('acc_ce_2', 1001, '0x' || repeat('bb', 32), '0x' || repeat('ab', 32), 0,
           '0x' || repeat('aa', 20), '0x' || repeat('00', 32), '[]', '\x00', now())
-  ON CONFLICT (tx_hash, log_index) DO NOTHING;
+  ON CONFLICT (tx_hash, log_index) WHERE orphaned_at IS NULL DO NOTHING;
   GET DIAGNOSTICS n2 = ROW_COUNT;
 
   PERFORM pg_temp.rec('T14', 'อ่าน log ช่วงเดิมซ้ำ → chain_event ไม่เกิดแถวซ้ำ',

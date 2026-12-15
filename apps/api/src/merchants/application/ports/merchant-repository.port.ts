@@ -32,12 +32,11 @@ export interface OnboardMerchantWrite {
   readonly responseBody: Record<string, unknown>;
 }
 
-export interface OnboardMerchantResult {
-  /** true when `(scope, idempotencyKey)` already had a completed response — no new rows were written. */
-  readonly replay: boolean;
-  /** Set when `replay` is true — the exact response stored at completion time. Equal to the input's `responseStatus`/`responseBody` when `replay` is false. */
-  readonly responseStatus: number;
-  readonly responseBody: Record<string, unknown>;
+export interface SavedMerchantSignup {
+  readonly fingerprint: string;
+  readonly responseStatus: number | null;
+  readonly responseBody: Record<string, unknown> | null;
+  readonly adminPasswordHash: string | null;
 }
 
 export interface MerchantView {
@@ -50,8 +49,16 @@ export interface MerchantView {
   readonly walletReady: boolean;
 }
 
-export interface MerchantRepositoryPort {
-  onboard(input: OnboardMerchantWrite): Promise<OnboardMerchantResult>;
+export interface MerchantSignupStore {
+  findSignup(key: string): Promise<SavedMerchantSignup | null>;
+  hasAdminEmail(emailNormalized: string): Promise<boolean>;
+  onboard(input: OnboardMerchantWrite): Promise<void>;
+}
 
+export interface MerchantRepositoryPort {
+  withSignupLock<T>(
+    scope: string,
+    work: (store: MerchantSignupStore) => Promise<T>,
+  ): Promise<T>;
   findById(merchantId: string): Promise<MerchantView | null>;
 }

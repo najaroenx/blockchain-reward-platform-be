@@ -63,6 +63,7 @@ export class IdempotencyService {
     responseStatus: number,
     responseBody: Record<string, unknown>,
     manager?: EntityManager,
+    operationId?: string,
   ): Promise<void> {
     const repo = manager
       ? manager.getRepository(IdempotencyKeyEntity)
@@ -71,6 +72,6 @@ export class IdempotencyService {
     if (!record) {
       throw new Error(`no reserved idempotency key for ${scope}:${key}`);
     }
-    await repo.update(record.id, { responseStatus, responseBody });
+    await repo.update(record.id, { responseStatus, responseBody, operationId });
   }
 }

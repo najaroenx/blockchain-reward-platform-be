@@ -45,6 +45,14 @@ export class ConfigService {
     return this.env.AUTH_ACCESS_TOKEN_TTL_SECONDS;
   }
 
+  get merchantWalletKmsRegion(): string | undefined {
+    return this.env.MERCHANT_WALLET_KMS_REGION;
+  }
+
+  get merchantSignupIpLimit(): number {
+    return this.env.MERCHANT_SIGNUP_IP_LIMIT;
+  }
+
   get authSigningKeyId(): string | undefined {
     return this.env.AUTH_SIGNING_KEY_ID;
   }

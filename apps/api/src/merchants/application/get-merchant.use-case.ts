@@ -12,7 +12,9 @@ export interface MerchantResult {
 
 /** `GET /api/v1/merchants/:id` — reads the projection only, never the chain (sequence steps 42–44). */
 export class GetMerchantUseCase {
-  constructor(private readonly repository: MerchantRepositoryPort) {}
+  constructor(
+    private readonly repository: Pick<MerchantRepositoryPort, 'findById'>,
+  ) {}
 
   async execute(merchantId: string): Promise<MerchantResult> {
     const merchant = await this.repository.findById(merchantId);
