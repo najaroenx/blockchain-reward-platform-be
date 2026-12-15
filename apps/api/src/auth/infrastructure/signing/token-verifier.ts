@@ -5,7 +5,7 @@ import {
   VerifiedToken,
 } from '../../application/ports/token-verifier.port';
 import { SubjectKind } from '../../domain/subject';
-import { base64urlDecode } from './jwt';
+import { base64urlDecode, TokenBinding } from './jwt';
 
 interface Claims {
   sub: string;
@@ -13,6 +13,8 @@ interface Claims {
   sid: string;
   exp: number;
   merchantId?: string;
+  iss?: string;
+  aud?: string;
 }
 
 function isClaims(value: unknown): value is Claims {
@@ -23,7 +25,8 @@ function isClaims(value: unknown): value is Claims {
     typeof v.sub === 'string' &&
     typeof v.kind === 'string' &&
     typeof v.sid === 'string' &&
-    typeof v.exp === 'number'
+    Number.isSafeInteger(v.exp) &&
+    (v.merchantId === undefined || typeof v.merchantId === 'string')
   );
 }
 
@@ -32,7 +35,10 @@ function isClaims(value: unknown): value is Claims {
  * only ever needs the public key, never KMS or the private key itself.
  */
 export class Es256TokenVerifier implements TokenVerifierPort {
-  constructor(private readonly publicKey: KeyObject) {}
+  constructor(
+    private readonly publicKey: KeyObject,
+    private readonly binding?: TokenBinding,
+  ) {}
 
   async verify(accessToken: string): Promise<VerifiedToken> {
     try {
@@ -53,6 +59,13 @@ export class Es256TokenVerifier implements TokenVerifierPort {
       }
       if (payload.exp <= Math.floor(Date.now() / 1000)) {
         throw new Error('expired');
+      }
+      if (
+        this.binding &&
+        (payload.iss !== this.binding.issuer ||
+          payload.aud !== this.binding.audience)
+      ) {
+        throw new Error('unexpected issuer or audience');
       }
 
       const verifier = createVerify('SHA256');
