@@ -38,6 +38,7 @@ export const ApiEnvSchema = z
     POINT_TYPE_ADMISSION_ENABLED: z.enum(['true', 'false']).default('false'),
     HOST: z.string().default('127.0.0.1'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    OPERATIONS_READ_ENABLED: z.enum(['true', 'false']).default('true'),
     TRUSTED_PROXY_ADDRESSES: z
       .string()
       .trim()

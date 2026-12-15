@@ -29,6 +29,10 @@ export class ConfigService {
     return this.env.PORT;
   }
 
+  get operationsReadEnabled(): boolean {
+    return this.env.OPERATIONS_READ_ENABLED === 'true';
+  }
+
   get trustedProxyAddresses(): string[] {
     return this.env.TRUSTED_PROXY_ADDRESSES;
   }

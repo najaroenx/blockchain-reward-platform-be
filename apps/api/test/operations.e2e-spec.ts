@@ -159,6 +159,34 @@ describe('Operation history (PostgreSQL e2e)', () => {
     }
   });
 
+  it('pauses list and detail reads on both routes with OPERATIONS_READ_ENABLED=false', async () => {
+    const operation = await seedOperation();
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      OPERATIONS_READ_ENABLED: 'false',
+    });
+    const module = await Test.createTestingModule({ imports: [AppModule] })
+      .compile()
+      .finally(() => env.restore());
+    const paused = module.createNestApplication({ logger: false });
+
+    try {
+      await paused.init();
+      for (const path of [route, alias]) {
+        for (const endpoint of [path, path + '/' + operation]) {
+          const response = await request(paused.getHttpServer())
+            .get(endpoint)
+            .set('Authorization', 'Bearer ' + ownerToken)
+            .expect(503);
+          expect(response.body.error.code).toBe('OPERATIONS_UNAVAILABLE');
+        }
+      }
+      await get(ownerToken, operation).expect(200);
+    } finally {
+      await paused.close();
+    }
+  });
+
   it('only exposes owned operations to verified live sessions', async () => {
     const operation = await seedOperation();
     const other = await seedOperation({ scope: foreignScope });

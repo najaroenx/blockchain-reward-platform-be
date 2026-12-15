@@ -16,6 +16,7 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiResponse,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -33,6 +34,7 @@ import { OperationStatus } from '../domain/operation-history';
 import { ListOperationsQueryDto } from './dto/list-operations-query.dto';
 import { ListOperationsResponseDto } from './dto/operation-summary-response.dto';
 import { OperationResponseDto } from './dto/operation-response.dto';
+import { OperationsReadGuard } from './operations-read.guard';
 
 const operationIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const utcTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
@@ -96,7 +98,10 @@ function toViewer(context: VerifiedToken): OperationViewer {
 @ApiUnauthorizedResponse({
   description: 'A valid access token and live session are required.',
 })
-@UseGuards(BearerAuthGuard)
+@ApiServiceUnavailableResponse({
+  description: 'Operation history is disabled or currently unavailable.',
+})
+@UseGuards(OperationsReadGuard, BearerAuthGuard)
 @Controller(['v1/operations', 'api/v1/operations'])
 export class OperationsController {
   constructor(private readonly history: OperationHistoryUseCase) {}
