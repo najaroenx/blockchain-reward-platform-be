@@ -21,6 +21,17 @@ export class ConfigService {
     return this.env.POINT_TYPE_ADMISSION_ENABLED === 'true';
   }
 
+  get depositLimits() {
+    return {
+      min: this.env.DEPOSIT_MIN_SATANG,
+      max: this.env.DEPOSIT_MAX_SATANG,
+    };
+  }
+
+  get mockDepositPaymentsEnabled(): boolean {
+    return this.env.MOCK_DEPOSIT_PSP_ENABLED === 'true';
+  }
+
   get host(): string {
     return this.env.HOST;
   }

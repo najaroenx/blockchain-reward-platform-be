@@ -7,6 +7,15 @@ export const DEFAULT_LOGIN_IP_WINDOW_SECONDS = 60;
 export const DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECONDS = 86_400;
 
 const Environment = z.enum(['development', 'test', 'production']);
+const satangLimit = z
+  .string()
+  .regex(/^[1-9][0-9]{0,18}$/)
+  .pipe(
+    z
+      .string()
+      .transform((value) => BigInt(value))
+      .refine((value) => value <= (1n << 63n) - 1n),
+  );
 
 const databaseUrlIsPostgres = (value: string) =>
   value.startsWith('postgres://') || value.startsWith('postgresql://');
@@ -36,6 +45,9 @@ export const ApiEnvSchema = z
       .default('info'),
     APP_ENV: Environment.default('development'),
     POINT_TYPE_ADMISSION_ENABLED: z.enum(['true', 'false']).default('false'),
+    DEPOSIT_MIN_SATANG: satangLimit.prefault('2000'),
+    DEPOSIT_MAX_SATANG: satangLimit.prefault('5000000'),
+    MOCK_DEPOSIT_PSP_ENABLED: z.enum(['true', 'false']).default('false'),
     HOST: z.string().default('127.0.0.1'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     TRUSTED_PROXY_ADDRESSES: z
@@ -83,6 +95,21 @@ export const ApiEnvSchema = z
       }
     }
 
+    if (value.DEPOSIT_MIN_SATANG > value.DEPOSIT_MAX_SATANG) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'DEPOSIT_MIN_SATANG must not exceed DEPOSIT_MAX_SATANG',
+      });
+    }
+    if (
+      value.APP_ENV === 'production' &&
+      value.MOCK_DEPOSIT_PSP_ENABLED === 'true'
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'MOCK_DEPOSIT_PSP_ENABLED is not allowed in production',
+      });
+    }
     if (value.APP_ENV === 'production') {
       if (!value.AUTH_SIGNING_KEY_ID) {
         ctx.addIssue({
