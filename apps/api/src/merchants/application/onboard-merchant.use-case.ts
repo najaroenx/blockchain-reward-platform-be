@@ -1,14 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import {
+  IdempotencyInProgressException,
+  IdempotencyKeyConflictException,
+} from '../../idempotency/idempotency.exceptions';
+import {
   anonScopeForEmail,
   canonicalJson,
   normalizeEmail,
   sha256Hex,
 } from '../domain/merchant';
-import { MissingIdempotencyKeyException } from './exceptions/merchant.exceptions';
+import {
+  AdminEmailConflictException,
+  InvalidMerchantSignupException,
+  MerchantSignupUnavailableException,
+  MerchantWalletUnavailableException,
+  MissingIdempotencyKeyException,
+} from './exceptions/merchant.exceptions';
 import {
   MerchantRepositoryPort,
+  MerchantSignupStore,
   OnboardMerchantWrite,
+  SavedMerchantSignup,
 } from './ports/merchant-repository.port';
 import { PasswordHasherPort } from './ports/password-hasher.port';
 import { WalletProvisionerPort } from './ports/wallet-provisioner.port';
@@ -17,51 +29,87 @@ import {
   OnboardMerchantOutcome,
 } from './dto/onboard-merchant-command.dto';
 
-// `idempotency_key.expires_at` has no DB default (migration 0002 dropped it) — this project's
-// fixture convention (apps/api/test/sql/feat01_acceptance.sql) is 72 hours.
 const IDEMPOTENCY_TTL_MS = 72 * 60 * 60 * 1000;
 
 function recordId(prefix: string): string {
-  return `${prefix}_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+  return prefix + '_' + randomUUID().replaceAll('-', '').slice(0, 12);
 }
 
-/**
- * Plain class, no Nest/TypeORM — orchestrates the FEAT-01 "ADMIT" step
- * (sequence steps 1–21 in merchants/IMPLEMENTATION_PLAN.md Phase 1). The
- * PROVISION worker steps (22–41, on-chain) are Phase 2 and out of scope
- * here.
- */
 export class OnboardMerchantUseCase {
   constructor(
     private readonly repository: MerchantRepositoryPort,
-    private readonly wallets: WalletProvisionerPort,
+    private readonly wallets: WalletProvisionerPort | null,
     private readonly hasher: PasswordHasherPort,
   ) {}
 
   async execute(
     command: OnboardMerchantCommand,
   ): Promise<OnboardMerchantOutcome> {
-    if (!command.idempotencyKey) {
-      throw new MissingIdempotencyKeyException();
+    const key = command.idempotencyKey;
+    if (!key)
+      throw new MissingIdempotencyKeyException('Idempotency-Key is required.');
+    if (
+      typeof key !== 'string' ||
+      key.length < 8 ||
+      key.length > 255 ||
+      key.trim() !== key
+    ) {
+      throw new InvalidMerchantSignupException();
     }
 
     const emailNormalized = normalizeEmail(command.admin.email);
     const scope = anonScopeForEmail(emailNormalized);
-    // Fingerprint covers the request body only, not the Idempotency-Key header itself.
+    return this.repository.withSignupLock(scope, (store) =>
+      this.admit(store, command, key, emailNormalized, scope),
+    );
+  }
+
+  private async admit(
+    store: MerchantSignupStore,
+    command: OnboardMerchantCommand,
+    key: string,
+    emailNormalized: string,
+    scope: string,
+  ): Promise<OnboardMerchantOutcome> {
     const fingerprint = sha256Hex(
-      canonicalJson({ name: command.name, admin: command.admin }),
+      canonicalJson({
+        name: command.name,
+        email: emailNormalized,
+        displayName: command.admin.displayName,
+      }),
     );
 
-    const [passwordHash, wallet] = await Promise.all([
-      this.hasher.hash(command.admin.password),
-      this.wallets.createWallet(scope),
-    ]);
+    const saved = await store.findSignup(key);
+    if (saved) return this.replay(saved, fingerprint, command);
+
+    if (await store.hasAdminEmail(emailNormalized)) {
+      throw new AdminEmailConflictException(
+        'That email is already registered.',
+      );
+    }
+
+    if (!this.wallets) throw new MerchantWalletUnavailableException();
+    const passwordHash = await this.hasher.hash(command.admin.password);
+    const requestRef = sha256Hex(canonicalJson([scope, key])).slice(2);
+    const wallet = await this.wallets
+      .createWallet(requestRef)
+      .catch((error: unknown) => {
+        throw new MerchantWalletUnavailableException(error);
+      });
+    if (
+      !/^0x[0-9a-f]{40}$/.test(wallet.address) ||
+      wallet.address === '0x' + '0'.repeat(40) ||
+      !/^(?:kms|mock-kms):\/\/[A-Za-z0-9][A-Za-z0-9._:/-]{0,511}$/.test(
+        wallet.keyRef,
+      )
+    ) {
+      throw new MerchantWalletUnavailableException();
+    }
 
     const merchantId = recordId('mch');
     const adminId = recordId('adm');
     const operationId = recordId('op');
     const createdAt = new Date();
-
     const body: Record<string, unknown> = {
       merchantId,
       name: command.name,
@@ -74,9 +122,9 @@ export class OnboardMerchantUseCase {
 
     const write: OnboardMerchantWrite = {
       scope,
-      idempotencyKey: command.idempotencyKey,
+      idempotencyKey: key,
       fingerprint,
-      idempotencyExpiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
+      idempotencyExpiresAt: new Date(createdAt.getTime() + IDEMPOTENCY_TTL_MS),
       merchantId,
       merchantName: command.name,
       createdAt,
@@ -94,7 +142,43 @@ export class OnboardMerchantUseCase {
       responseBody: body,
     };
 
-    const result = await this.repository.onboard(write);
-    return { httpStatus: result.responseStatus, body: result.responseBody };
+    await store.onboard(write);
+    return { httpStatus: write.responseStatus, body };
+  }
+
+  private async replay(
+    saved: SavedMerchantSignup,
+    fingerprint: string,
+    command: OnboardMerchantCommand,
+  ): Promise<OnboardMerchantOutcome> {
+    // Existing NestJS rows used the fingerprint of the entire request body.
+    if (
+      saved.fingerprint !== fingerprint &&
+      saved.fingerprint !==
+        sha256Hex(canonicalJson({ name: command.name, admin: command.admin }))
+    ) {
+      throw new IdempotencyKeyConflictException(
+        'Idempotency-Key was used with different registration data.',
+      );
+    }
+    if (saved.responseStatus === null || saved.responseBody === null) {
+      throw new IdempotencyInProgressException(
+        'This request is still in progress.',
+      );
+    }
+    if (saved.responseStatus !== 201 || !saved.adminPasswordHash) {
+      throw new MerchantSignupUnavailableException();
+    }
+    if (
+      !(await this.hasher.verify(
+        saved.adminPasswordHash,
+        command.admin.password,
+      ))
+    ) {
+      throw new IdempotencyKeyConflictException(
+        'Idempotency-Key was used with different registration data.',
+      );
+    }
+    return { httpStatus: saved.responseStatus, body: saved.responseBody };
   }
 }

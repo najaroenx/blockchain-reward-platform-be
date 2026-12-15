@@ -36,8 +36,19 @@ COPY --from=build-indexer /app/dist/apps/indexer ./dist/apps/indexer
 EXPOSE 3000
 CMD ["node", "dist/apps/indexer/main.js"]
 
-FROM runtime AS api
+FROM runtime AS api-base
 COPY --from=build-api /app/dist/apps/api ./dist/apps/api
 ENV HOST=0.0.0.0
 EXPOSE 3000
 CMD ["node", "dist/apps/api/main.js"]
+
+FROM api-base AS api-merchant-local
+COPY scripts/merchant-local/signup-smoke.cjs ./merchant-local/signup-smoke.cjs
+
+FROM node:22-bookworm-slim AS merchant-kms-local
+WORKDIR /fixtures
+COPY scripts/merchant-local/kms.cjs ./kms.cjs
+USER node
+CMD ["node", "kms.cjs"]
+
+FROM api-base AS api

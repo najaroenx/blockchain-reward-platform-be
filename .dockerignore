@@ -9,6 +9,10 @@
 !libs/
 !libs/**
 !legacy-python/src/marketplace/infrastructure/blockchain/abi/*.json
+!scripts/
+!scripts/merchant-local/
+!scripts/merchant-local/kms.cjs
+!scripts/merchant-local/signup-smoke.cjs
 **/.env*
 **/node_modules/
 **/dist/

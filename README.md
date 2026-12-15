@@ -50,6 +50,18 @@ Compose รอ PostgreSQL ผ่าน health check แล้วรัน TypeOR
 หากต้องการรัน API กับ PostgreSQL ก่อนตั้งค่า RPC ให้ใช้ `docker compose up -d --build api`
 ใช้ `docker compose down` เพื่อหยุดทั้งชุดและเก็บ volume ของ PostgreSQL ไว้
 
+### HashiCorp Vault สำหรับ local
+
+```bash
+docker compose --profile vault up -d --wait vault
+docker compose --profile vault exec vault vault status
+```
+
+เปิด Vault UI ที่ `http://127.0.0.1:8200/ui/` เปลี่ยนพอร์ตฝั่งเครื่องด้วย `COMPOSE_VAULT_PORT` ใน `.env`
+Vault จะสร้าง root token สำหรับ local ตอนเริ่มและแสดงใน log ของ container หากต้องการกำหนด token เอง ให้ใส่ `VAULT_DEV_ROOT_TOKEN_ID` ใน `.env.vault` ซึ่ง Git ignore ไว้และโหลดเฉพาะ service นี้
+
+Vault ใช้ dev mode และเก็บข้อมูลในหน่วยความจำสำหรับทดสอบ secrets บนเครื่อง ข้อมูลจะหายเมื่อ server หยุด
+
 ## รันเฉพาะ PostgreSQL ด้วย Docker Compose
 
 รันคำสั่งเหล่านี้จาก root เพื่อเปิด PostgreSQL ตรวจสถานะ และดู log
@@ -110,6 +122,40 @@ BuildKit ใช้ layer cache ของ builder เดิมอัตโนม�
 เมื่อต้องรัน `npm ci` อีกครั้ง npm จะใช้แพ็กเกจที่มีอยู่ใน cache ของ builder เพิ่ม `--progress=plain` ในคำสั่ง `docker build` เพื่อดูว่า layer ไหนขึ้น `CACHED`
 
 ระหว่างพัฒนา `make api`, `make worker` และ `make indexer` จะเปิด Nest watch mode ให้แอปโหลดโค้ดใหม่เมื่อบันทึกไฟล์
+
+## สมัครร้านและตั้งคิว provision
+
+`POST /api/v1/merchants` ต้องมี `Idempotency-Key` และคืน `201` พร้อม wallet address และ
+`provisioning.operationId` ที่มีสถานะ `PENDING` เมื่อคำขอเดิมกำลังทำงาน API คืน
+`409 IDEMPOTENCY_KEY_IN_PROGRESS` หลังงานแรกเสร็จ คำขอเดิมจะได้รับผล `201` ที่บันทึกไว้
+
+### รันและทดสอบบน local
+
+เปิด Docker แล้วรันจาก root ของ checkout ที่มีโค้ด BE-0302 ใช้ Docker Compose 2.24.4 ขึ้นไป
+
+```bash
+make be0302-local-test
+```
+
+คำสั่งนี้เปิด API, PostgreSQL และ KMS จำลองใน Compose project `brp-be0302-local`
+จากนั้นส่งคำขอสมัครพร้อมกัน 20 ครั้ง และตรวจว่าได้คีย์ KMS กับงานใน outbox อย่างละรายการ
+ใช้ได้ทันทีโดยไม่ต้องตั้งค่า AWS credentials หรือสร้างไฟล์ `.env` ตัว API สร้างคีย์ JWT สำหรับ local ตอนเริ่มรัน
+
+สำหรับลองด้วยตัวเอง เปิด Swagger ที่ `http://127.0.0.1:3010/docs`
+หรือใช้ [Postman collection](postman/merchants.postman_collection.json) โดยตั้ง `baseUrl` เป็น `http://127.0.0.1:3010`
+ใช้ `make be0302-local-up` เพื่อเริ่มระบบอย่างเดียว และ `make be0302-local-down` เพื่อหยุดระบบพร้อมเก็บข้อมูลใน PostgreSQL ไว้
+หากพอร์ต 3010 ถูกใช้ ให้รันด้วย `BE0302_LOCAL_PORT=3011 make be0302-local-test`
+คีย์ KMS จำลองอยู่ในหน่วยความจำและจะหายเมื่อหยุด container ส่วนข้อมูลร้านยังอยู่ใน PostgreSQL volume ของโครงการนี้
+
+### ตั้งค่า AWS KMS
+
+ตั้ง `MERCHANT_WALLET_KMS_REGION` ใน `.env.api` เมื่อรัน Compose หรือใน `.env` เมื่อรัน API บนเครื่อง
+AWS SDK ใช้ credential provider chain ของ API สำหรับสิทธิ์ `kms:CreateKey` และ `kms:GetPublicKey`
+คีย์ wallet ใช้ `ECC_SECG_P256K1` และเก็บ key reference ใน PostgreSQL สำหรับงาน provision
+เมื่อเว้น region ว่าง โหมด local/test จะใช้ wallet fixture และ production จะคืน `503 WALLET_UNAVAILABLE` สำหรับการสมัครใหม่
+
+โควตาสมัครร้านต่อ IP ตั้งได้ด้วย `MERCHANT_SIGNUP_IP_LIMIT` ค่าเริ่มต้น 30 ครั้งต่อนาทีต่อ API instance
+งาน [BE-0302](https://github.com/najaroenx/blockchain-reward-platform/issues/173) ครอบคลุมการสร้าง wallet และบันทึก outbox
 
 ## ทดสอบ Merchant Admin Login
 

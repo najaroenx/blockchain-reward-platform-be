@@ -1,10 +1,14 @@
-import { MissingIdempotencyKeyException } from './exceptions/merchant.exceptions';
+import {
+  MerchantWalletUnavailableException,
+  MissingIdempotencyKeyException,
+} from './exceptions/merchant.exceptions';
 import { OnboardMerchantUseCase } from './onboard-merchant.use-case';
 import {
   MerchantRepositoryPort,
+  MerchantSignupStore,
   MerchantView,
-  OnboardMerchantResult,
   OnboardMerchantWrite,
+  SavedMerchantSignup,
 } from './ports/merchant-repository.port';
 import { PasswordHasherPort } from './ports/password-hasher.port';
 import {
@@ -13,21 +17,31 @@ import {
 } from './ports/wallet-provisioner.port';
 import { OnboardMerchantCommand } from './dto/onboard-merchant-command.dto';
 
-class FakeMerchantRepository implements MerchantRepositoryPort {
+class FakeMerchantRepository
+  implements MerchantRepositoryPort, MerchantSignupStore
+{
   lastWrite: OnboardMerchantWrite | undefined;
-  nextResult: OnboardMerchantResult | undefined;
+  signup: SavedMerchantSignup | null = null;
   calls = 0;
 
-  async onboard(input: OnboardMerchantWrite): Promise<OnboardMerchantResult> {
+  withSignupLock<T>(
+    _scope: string,
+    work: (store: MerchantSignupStore) => Promise<T>,
+  ): Promise<T> {
+    return work(this);
+  }
+
+  async findSignup(): Promise<SavedMerchantSignup | null> {
+    return this.signup;
+  }
+
+  async hasAdminEmail(): Promise<boolean> {
+    return false;
+  }
+
+  async onboard(input: OnboardMerchantWrite): Promise<void> {
     this.calls += 1;
     this.lastWrite = input;
-    return (
-      this.nextResult ?? {
-        replay: false,
-        responseStatus: input.responseStatus,
-        responseBody: input.responseBody,
-      }
-    );
   }
 
   async findById(): Promise<MerchantView | null> {
@@ -37,7 +51,10 @@ class FakeMerchantRepository implements MerchantRepositoryPort {
 
 class FakeWalletProvisioner implements WalletProvisionerPort {
   async createWallet(): Promise<ProvisionedWallet> {
-    return { address: '0x' + 'ab'.repeat(20), keyRef: 'local/fake' };
+    return {
+      address: '0x' + 'ab'.repeat(20),
+      keyRef: 'mock-kms://merchant/fake',
+    };
   }
 }
 
@@ -46,8 +63,8 @@ class FakePasswordHasher implements PasswordHasherPort {
     return `hashed:${plain}`;
   }
 
-  async verify(): Promise<boolean> {
-    return true;
+  async verify(hashed: string, plain: string): Promise<boolean> {
+    return hashed === 'hashed:' + plain;
   }
 }
 
@@ -132,23 +149,28 @@ describe('OnboardMerchantUseCase', () => {
     );
   });
 
-  it('returns the stored replay response verbatim when the repository reports a replay', async () => {
+  it('replays a matching request before hashing or reserving another wallet', async () => {
     const repository = new FakeMerchantRepository();
-    repository.nextResult = {
-      replay: true,
+    const wallets = new FakeWalletProvisioner();
+    const hasher = new FakePasswordHasher();
+    const useCase = new OnboardMerchantUseCase(repository, wallets, hasher);
+    await useCase.execute(command());
+    repository.signup = {
+      fingerprint: repository.lastWrite!.fingerprint,
+      adminPasswordHash: repository.lastWrite!.adminPasswordHash,
       responseStatus: 201,
       responseBody: { merchantId: 'mch_replayed' },
     };
-    const useCase = new OnboardMerchantUseCase(
-      repository,
-      new FakeWalletProvisioner(),
-      new FakePasswordHasher(),
-    );
+    const reserveWallet = jest.spyOn(wallets, 'createWallet');
+    const hashPassword = jest.spyOn(hasher, 'hash');
 
     const outcome = await useCase.execute(command());
 
     expect(outcome.httpStatus).toBe(201);
     expect(outcome.body).toEqual({ merchantId: 'mch_replayed' });
+    expect(repository.calls).toBe(1);
+    expect(reserveWallet).not.toHaveBeenCalled();
+    expect(hashPassword).not.toHaveBeenCalled();
   });
 
   it('builds a fresh 201 body carrying the provisioned wallet address and a PENDING operation', async () => {
@@ -169,5 +191,18 @@ describe('OnboardMerchantUseCase', () => {
     expect((outcome.body.provisioning as { status: string }).status).toBe(
       'PENDING',
     );
+  });
+
+  it('leaves no signup when the wallet provider is unavailable', async () => {
+    const repository = new FakeMerchantRepository();
+    const hasher = new FakePasswordHasher();
+    const hashPassword = jest.spyOn(hasher, 'hash');
+    const useCase = new OnboardMerchantUseCase(repository, null, hasher);
+
+    await expect(useCase.execute(command())).rejects.toBeInstanceOf(
+      MerchantWalletUnavailableException,
+    );
+    expect(repository.calls).toBe(0);
+    expect(hashPassword).not.toHaveBeenCalled();
   });
 });

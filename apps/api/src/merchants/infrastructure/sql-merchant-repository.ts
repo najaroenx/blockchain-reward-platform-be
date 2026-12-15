@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  IdempotencyKeyEntity,
   MerchantEntity,
   MerchantAdminEntity,
   OperationEntity,
@@ -8,31 +9,38 @@ import {
   WalletEntity,
 } from '@app/database';
 import { DataSource, EntityManager, QueryFailedError } from 'typeorm';
+import { IdempotencyInProgressException } from '../../idempotency/idempotency.exceptions';
 import { IdempotencyService } from '../../idempotency/idempotency.service';
-import { AdminEmailConflictException } from '../application/exceptions/merchant.exceptions';
+import {
+  AdminEmailConflictException,
+  MerchantSignupUnavailableException,
+} from '../application/exceptions/merchant.exceptions';
 import {
   MerchantRepositoryPort,
+  MerchantSignupStore,
   MerchantView,
-  OnboardMerchantResult,
   OnboardMerchantWrite,
+  SavedMerchantSignup,
 } from '../application/ports/merchant-repository.port';
 
 const UNIQUE_VIOLATION = '23505';
 
-function isUniqueViolation(error: unknown): boolean {
+function isDuplicateAdminEmail(error: unknown): boolean {
   if (!(error instanceof QueryFailedError)) return false;
-  const driverError = error.driverError as { code?: string } | undefined;
-  return driverError?.code === UNIQUE_VIOLATION;
+  const driverError = error.driverError as {
+    code?: string;
+    constraint?: string;
+  };
+  return (
+    driverError.code === UNIQUE_VIOLATION &&
+    driverError.constraint === 'merchant_admin_email_normalized_key'
+  );
 }
 
 /**
  * Implements the FEAT-01 "ADMIT" step as one transaction — idempotency row,
  * merchant, merchant_admin, wallet, operation, both operation_step rows and
- * outbox all commit together or not at all (merchants/IMPLEMENTATION_PLAN.md
- * Phase 1.2.6). `merchant`/`wallet`/`operation`/`operation_step`/`outbox`
- * had no @Entity until this feature claimed them (same situation
- * auth/infrastructure/sql-admin-account-reader.ts describes for `merchant`
- * before this).
+ * outbox all commit together or not at all.
  */
 @Injectable()
 export class SqlMerchantRepository implements MerchantRepositoryPort {
@@ -41,39 +49,124 @@ export class SqlMerchantRepository implements MerchantRepositoryPort {
     private readonly idempotency: IdempotencyService,
   ) {}
 
-  async onboard(input: OnboardMerchantWrite): Promise<OnboardMerchantResult> {
-    return this.dataSource.transaction(async (manager) => {
-      const existing = await this.idempotency.reserve(
-        input.scope,
-        input.idempotencyKey,
-        input.fingerprint,
-        input.idempotencyExpiresAt,
-        manager,
-      );
-      if (existing) {
-        return {
-          replay: true,
-          responseStatus: existing.responseStatus as number,
-          responseBody: existing.responseBody as Record<string, unknown>,
-        };
+  async withSignupLock<T>(
+    scope: string,
+    work: (store: MerchantSignupStore) => Promise<T>,
+  ): Promise<T> {
+    const runner = this.dataSource.createQueryRunner();
+    const lockName = `merchant-signup:${scope}`;
+    let acquired = false;
+    try {
+      // Serialize signup by normalized email across API instances without
+      // keeping a transaction open during the KMS call.
+      const [lock] = (await runner.query(
+        'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired',
+        [lockName],
+      )) as { acquired: boolean }[];
+      acquired = lock.acquired;
+      if (!acquired) {
+        throw new IdempotencyInProgressException(
+          'A signup for this email is still in progress.',
+        );
       }
+      return await work({
+        findSignup: (key) => this.findSignup(scope, key, runner.manager),
+        hasAdminEmail: (email) =>
+          runner.manager
+            .getRepository(MerchantAdminEntity)
+            .existsBy({ emailNormalized: email }),
+        onboard: (input) => this.onboard(input, runner.manager),
+      });
+    } catch (error) {
+      if (!(error instanceof QueryFailedError)) throw error;
+      throw new MerchantSignupUnavailableException(error);
+    } finally {
+      try {
+        if (acquired) {
+          await runner.query(
+            'SELECT pg_advisory_unlock(hashtextextended($1, 0))',
+            [lockName],
+          );
+        }
+      } finally {
+        await runner.release();
+      }
+    }
+  }
 
-      await this.insertMerchantRows(manager, input);
+  private async findSignup(
+    scope: string,
+    key: string,
+    manager: EntityManager,
+  ): Promise<SavedMerchantSignup | null> {
+    const saved = await manager
+      .getRepository(IdempotencyKeyEntity)
+      .findOneBy({ scope, key });
+    return saved ? this.savedSignup(saved, manager) : null;
+  }
 
-      await this.idempotency.complete(
-        input.scope,
-        input.idempotencyKey,
-        input.responseStatus,
-        input.responseBody,
-        manager,
-      );
+  private async onboard(
+    input: OnboardMerchantWrite,
+    connection: EntityManager,
+  ): Promise<void> {
+    return connection
+      .transaction(async (manager) => {
+        const existing = await this.idempotency.reserve(
+          input.scope,
+          input.idempotencyKey,
+          input.fingerprint,
+          input.idempotencyExpiresAt,
+          manager,
+        );
+        if (existing) {
+          throw new IdempotencyInProgressException('Retry the signup request.');
+        }
 
-      return {
-        replay: false,
-        responseStatus: input.responseStatus,
-        responseBody: input.responseBody,
-      };
-    });
+        await this.insertMerchantRows(manager, input);
+
+        await this.idempotency.complete(
+          input.scope,
+          input.idempotencyKey,
+          input.responseStatus,
+          input.responseBody,
+          manager,
+          input.operationId,
+        );
+      })
+      .catch((error: unknown) => {
+        if (error instanceof IdempotencyInProgressException) throw error;
+        if (isDuplicateAdminEmail(error)) {
+          throw new AdminEmailConflictException(
+            'That email is already registered.',
+          );
+        }
+        throw new MerchantSignupUnavailableException(error);
+      });
+  }
+
+  private async savedSignup(
+    saved: IdempotencyKeyEntity,
+    manager: EntityManager,
+  ): Promise<SavedMerchantSignup> {
+    const merchantId = saved.responseBody?.merchantId;
+    const admin = saved.responseBody?.admin;
+    const adminId =
+      admin && typeof admin === 'object' && 'adminId' in admin
+        ? admin.adminId
+        : undefined;
+    const row =
+      typeof adminId === 'string' && typeof merchantId === 'string'
+        ? await manager.getRepository(MerchantAdminEntity).findOne({
+            select: { passwordHash: true },
+            where: { id: adminId, merchantId },
+          })
+        : null;
+    return {
+      fingerprint: saved.fingerprint,
+      responseStatus: saved.responseStatus,
+      responseBody: saved.responseBody,
+      adminPasswordHash: row?.passwordHash ?? null,
+    };
   }
 
   private async insertMerchantRows(
@@ -88,24 +181,17 @@ export class SqlMerchantRepository implements MerchantRepositoryPort {
       activatedAt: null,
     });
 
-    try {
-      await manager.insert(MerchantAdminEntity, {
-        id: input.adminId,
-        merchantId: input.merchantId,
-        email: input.adminEmail,
-        emailNormalized: input.adminEmailNormalized,
-        passwordHash: input.adminPasswordHash,
-        displayName: input.adminDisplayName,
-        disabledAt: null,
-        createdAt: input.createdAt,
-        lastLoginAt: null,
-      });
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new AdminEmailConflictException(input.adminEmailNormalized);
-      }
-      throw error;
-    }
+    await manager.insert(MerchantAdminEntity, {
+      id: input.adminId,
+      merchantId: input.merchantId,
+      email: input.adminEmail,
+      emailNormalized: input.adminEmailNormalized,
+      passwordHash: input.adminPasswordHash,
+      displayName: input.adminDisplayName,
+      disabledAt: null,
+      createdAt: input.createdAt,
+      lastLoginAt: null,
+    });
 
     await manager.insert(WalletEntity, {
       id: input.walletId,
@@ -114,18 +200,24 @@ export class SqlMerchantRepository implements MerchantRepositoryPort {
       ownerKind: 'MERCHANT',
       ownerId: input.merchantId,
       createdAt: input.createdAt,
-      kmsKeyRef: null,
+      kmsKeyRef: input.walletKeyRef.startsWith('kms://')
+        ? input.walletKeyRef
+        : null,
       status: 'REQUESTED',
       liveAt: null,
     });
 
+    const payload = {
+      merchantId: input.merchantId,
+      walletAddress: input.walletAddress,
+    };
     await manager.insert(OperationEntity, {
       id: input.operationId,
       actorScope: input.scope,
       kind: 'MERCHANT_PROVISION',
       status: 'PENDING',
       subjectId: input.merchantId,
-      payload: {},
+      payload,
       errorNote: null,
       createdAt: input.createdAt,
       finalizedAt: null,
@@ -170,7 +262,7 @@ export class SqlMerchantRepository implements MerchantRepositoryPort {
       id: input.outboxId,
       operationId: input.operationId,
       topic: 'merchant.provision.v1',
-      payload: {},
+      payload,
       createdAt: input.createdAt,
       sentAt: null,
     });

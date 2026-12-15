@@ -1,0 +1,51 @@
+x-local-database-url: &local-database-url postgresql://reward:local-development-only@postgres:5432/reward
+
+services:
+  postgres:
+    ports: !reset []
+
+  migrate:
+    environment:
+      DATABASE_URL: *local-database-url
+
+  api:
+    build:
+      target: api-merchant-local
+    env_file: !reset []
+    environment:
+      APP_ENV: test
+      DATABASE_URL: *local-database-url
+      MERCHANT_WALLET_KMS_REGION: ap-southeast-1
+      MERCHANT_SIGNUP_IP_LIMIT: "1000"
+      AWS_ENDPOINT_URL_KMS: http://kms-local:4566
+      AWS_ACCESS_KEY_ID: local-only
+      AWS_SECRET_ACCESS_KEY: local-only
+      AWS_EC2_METADATA_DISABLED: "true"
+    command:
+      - node
+      - -e
+      - |
+        const { generateKeyPairSync } = require('node:crypto');
+        const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+        process.env.AUTH_SIGNING_PRIVATE_KEY_PEM = privateKey.export({ type: 'pkcs8', format: 'pem' });
+        require('./dist/apps/api/main.js');
+    ports: !override
+      - "127.0.0.1:${BE0302_LOCAL_PORT:-3010}:3000"
+    depends_on:
+      kms-local:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/readyz').then(r => { if (!r.ok) process.exit(1) })"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  kms-local:
+    build:
+      context: .
+      target: merchant-kms-local
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4566/healthz').then(r => { if (!r.ok) process.exit(1) })"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
