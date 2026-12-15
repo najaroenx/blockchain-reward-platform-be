@@ -1,7 +1,7 @@
 import { KMSClient, SignCommand } from '@aws-sdk/client-kms';
 import { TokenSignerPort } from '../../application/ports/token-signer.port';
 import { Subject } from '../../domain/subject';
-import { derToRaw, signToken } from './jwt';
+import { derToRaw, signToken, TokenBinding } from './jwt';
 
 /**
  * Production signer: an asymmetric ECC_NIST_P256 KMS key. The private key
@@ -18,6 +18,7 @@ export class KmsTokenSigner implements TokenSignerPort {
   constructor(
     private readonly client: KMSClient,
     private readonly keyId: string,
+    private readonly binding?: TokenBinding,
   ) {}
 
   async sign(
@@ -43,6 +44,7 @@ export class KmsTokenSigner implements TokenSignerPort {
         }
         return derToRaw(Buffer.from(result.Signature));
       },
+      this.binding,
     );
   }
 }
