@@ -11,18 +11,35 @@ export const hash = z
   .regex(/^0x[0-9a-f]{64}$/i)
   .toLowerCase();
 
-const schema = z.object({
-  DATABASE_URL: z.url({ protocol: /^postgres(?:ql)?$/ }),
-  RPC_URL: z.url({ protocol: /^https?$/ }),
-  CHAIN_ID: z.coerce.number().int().positive(),
-  INDEXER_CONTRACT_ADDRESS: address,
-  INDEXER_CONTRACT_ABI: z.enum(contractAbis).optional(),
-  INDEXER_START_BLOCK: z.coerce.number().int().positive(),
-  INDEXER_START_BLOCK_HASH: hash,
-  INDEXER_BATCH_SIZE: z.coerce.number().int().min(1).max(25).default(5),
-  INDEXER_LEASE_SECONDS: z.coerce.number().int().min(5).max(300).default(30),
-  INDEXER_POLL_MS: z.coerce.number().int().min(100).max(60_000).default(1_000),
-});
+const schema = z
+  .object({
+    DATABASE_URL: z.url({ protocol: /^postgres(?:ql)?$/ }),
+    RPC_URL: z.url({ protocol: /^https?$/ }),
+    CHAIN_ID: z.coerce.number().int().positive(),
+    INDEXER_CONTRACT_ADDRESS: address,
+    INDEXER_CONTRACT_ABI: z.enum(contractAbis).optional(),
+    INDEXER_MARKETPLACE_COUPON_ADDRESS: address.optional(),
+    INDEXER_START_BLOCK: z.coerce.number().int().positive(),
+    INDEXER_START_BLOCK_HASH: hash,
+    INDEXER_BATCH_SIZE: z.coerce.number().int().min(1).max(25).default(5),
+    INDEXER_LEASE_SECONDS: z.coerce.number().int().min(5).max(300).default(30),
+    INDEXER_POLL_MS: z.coerce
+      .number()
+      .int()
+      .min(100)
+      .max(60_000)
+      .default(1_000),
+  })
+  .refine(
+    ({ INDEXER_MARKETPLACE_COUPON_ADDRESS, INDEXER_CONTRACT_ABI }) =>
+      !INDEXER_MARKETPLACE_COUPON_ADDRESS ||
+      INDEXER_CONTRACT_ABI === 'Marketplace' ||
+      INDEXER_CONTRACT_ABI === 'MarketplaceUpgradeable',
+    {
+      path: ['INDEXER_MARKETPLACE_COUPON_ADDRESS'],
+      message: 'Marketplace projection requires a Marketplace ABI',
+    },
+  );
 
 export type IndexerSettings = z.infer<typeof schema>;
 

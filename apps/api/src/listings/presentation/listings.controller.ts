@@ -1,4 +1,5 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
+import { ApiOkResponse, ApiOperation } from '@nestjs/swagger';
 import { ChainIdPipe } from '../../common/validation/chain-id.pipe';
 import { EthAddressPipe } from '../../common/validation/eth-address.pipe';
 import { Uint256Pipe } from '../../common/validation/uint256-decimal.pipe';
@@ -12,6 +13,11 @@ export class ListingsController {
   constructor(private readonly catalog: CatalogUseCase) {}
 
   @Get(':chainId/:marketplaceAddress/listings')
+  @ApiOperation({ summary: 'List active marketplace listings' })
+  @ApiOkResponse({
+    description:
+      'Active listings with a known coupon expiry at or after the current Unix second. Pagination counts the same listings.',
+  })
   async activeListings(
     @Param('chainId', ChainIdPipe) chainId: string,
     @Param('marketplaceAddress', EthAddressPipe) marketplaceAddress: string,
@@ -32,6 +38,11 @@ export class ListingsController {
   }
 
   @Get(':chainId/:marketplaceAddress/listings/:listingId')
+  @ApiOperation({ summary: 'Read a marketplace listing' })
+  @ApiOkResponse({
+    description:
+      'The listing is active only if its projected active flag is true and its known coupon expiry has not passed.',
+  })
   async listingDetail(
     @Param('chainId', ChainIdPipe) chainId: string,
     @Param('marketplaceAddress', EthAddressPipe) marketplaceAddress: string,

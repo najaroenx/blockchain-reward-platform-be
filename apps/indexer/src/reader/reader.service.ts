@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { setTimeout as wait } from 'node:timers/promises';
 import { FinalityService } from '../finality/finality.service';
+import { projectMarketplaceCatalog } from '../projector/marketplace-catalog';
 import { applyDecodedEvents, ProjectorRejected } from '../projector/registry';
 import { ChainChanged, ChainReader } from './chain-reader';
 import { canonicalHash, findForkBlock } from '../reorg/detect';
@@ -139,6 +140,23 @@ export class ReaderService
           client,
           this.lease.owner,
         );
+        const couponAddress = this.settings.INDEXER_MARKETPLACE_COUPON_ADDRESS;
+        const marketplaceAbi = this.settings.INDEXER_CONTRACT_ABI;
+        if (
+          couponAddress &&
+          (marketplaceAbi === 'Marketplace' ||
+            marketplaceAbi === 'MarketplaceUpgradeable')
+        ) {
+          await projectMarketplaceCatalog(
+            client,
+            this.lease.owner,
+            this.chain,
+            this.settings,
+            marketplaceAbi,
+            couponAddress,
+            signal,
+          );
+        }
         if (finalized.events || finalized.operations) {
           this.logger.log({
             event: 'indexer_finality_committed',
