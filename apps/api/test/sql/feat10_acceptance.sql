@@ -681,12 +681,12 @@ BEGIN
   INSERT INTO chain_event (id, block_number, block_hash, tx_hash, log_index, address, topic0, topics, data, block_timestamp)
   VALUES ('acc_ce_1', 900000004, '0x' || repeat('ba', 32), '0x' || repeat('ea', 32), 0,
           '0x' || repeat('da', 20), '0x' || repeat('00', 32), '[]', '\x00', now())
-  ON CONFLICT (tx_hash, log_index) DO NOTHING;
+  ON CONFLICT (tx_hash, log_index) WHERE orphaned_at IS NULL DO NOTHING;
   GET DIAGNOSTICS n1 = ROW_COUNT;
   INSERT INTO chain_event (id, block_number, block_hash, tx_hash, log_index, address, topic0, topics, data, block_timestamp)
   VALUES ('acc_ce_2', 900000004, '0x' || repeat('ba', 32), '0x' || repeat('ea', 32), 0,
           '0x' || repeat('da', 20), '0x' || repeat('00', 32), '[]', '\x00', now())
-  ON CONFLICT (tx_hash, log_index) DO NOTHING;
+  ON CONFLICT (tx_hash, log_index) WHERE orphaned_at IS NULL DO NOTHING;
   GET DIAGNOSTICS n2 = ROW_COUNT;
   PERFORM pg_temp.rec('T35', 'อ่าน log ช่วงเดิมซ้ำ → chain_event ไม่เกิดแถวซ้ำ',
                       CASE WHEN n1 = 1 AND n2 = 0 THEN 'PASS' ELSE 'FAIL' END, format('ได้ %s · %s', n1, n2));
