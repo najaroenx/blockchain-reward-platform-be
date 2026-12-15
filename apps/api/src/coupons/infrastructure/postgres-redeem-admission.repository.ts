@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@app/config';
 import { createHash, randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { z } from 'zod';
@@ -11,6 +12,7 @@ import {
 } from '../application/ports/redeem-admission.repository';
 import {
   RedeemAdmissionError,
+  RedeemRateLimitedError,
   walletForbidden,
 } from '../application/redeem-admission.error';
 import { redeemAmount } from '../domain/redeem-type';
@@ -51,7 +53,10 @@ const savedRequestSchema = z.object({
 
 @Injectable()
 export class PostgresRedeemAdmissionRepository extends RedeemAdmissionRepository {
-  constructor(private readonly dataSource: DataSource) {
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly config: ConfigService,
+  ) {
     super();
   }
 
@@ -98,6 +103,7 @@ export class PostgresRedeemAdmissionRepository extends RedeemAdmissionRepository
         );
       }
       const { coupon_type_id: couponTypeId } = typeSchema.parse(matches[0]);
+      await this.checkRateLimit(db, wallet.actorScope);
       const operationId = `op_${randomUUID()}`;
       const payload = JSON.stringify({ method: 'redeemFrom', ...context });
       await db.query("SELECT set_config('app.operation_actor', $1, true)", [
@@ -131,6 +137,37 @@ export class PostgresRedeemAdmissionRepository extends RedeemAdmissionRepository
       );
       return body;
     });
+  }
+
+  private async checkRateLimit(db: EntityManager, actorScope: string) {
+    // Keep the window check and operation insert serialized per owner across API instances.
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `coupon-redeem-rate:${actorScope}`,
+    ]);
+    const { limit, windowSeconds } = this.config.couponRedeemRateLimit;
+    const admitted = await db.query<unknown[]>(
+      `INSERT INTO coupon_redeem_rate_window AS budget (actor_scope, started_at, accepted_count)
+       VALUES ($1, statement_timestamp(), 1)
+       ON CONFLICT (actor_scope) DO UPDATE
+         SET started_at = CASE
+               WHEN budget.started_at <= excluded.started_at - $3::integer * interval '1 second'
+               THEN excluded.started_at ELSE budget.started_at END,
+             accepted_count = CASE
+               WHEN budget.started_at <= excluded.started_at - $3::integer * interval '1 second'
+               THEN 1 ELSE budget.accepted_count + 1 END
+       WHERE budget.accepted_count < $2
+          OR budget.started_at <= excluded.started_at - $3::integer * interval '1 second'
+       RETURNING actor_scope`,
+      [actorScope, limit, windowSeconds],
+    );
+    if (admitted.length) return;
+    const [budget] = await db.query<{ retry_after: number }[]>(
+      `SELECT greatest(1, ceil(extract(epoch FROM started_at - statement_timestamp()) + $2::integer))::integer
+           AS retry_after
+         FROM coupon_redeem_rate_window WHERE actor_scope = $1`,
+      [actorScope, windowSeconds],
+    );
+    throw new RedeemRateLimitedError(budget.retry_after);
   }
 
   private async resolveWallet(

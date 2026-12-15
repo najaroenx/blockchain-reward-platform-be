@@ -75,6 +75,18 @@ export const ApiEnvSchema = z
     AUTH_JWT_ISSUER: z.string().trim().min(1).optional(),
     AUTH_JWT_AUDIENCE: z.string().trim().min(1).optional(),
     COUPON_REDEEM_ENABLED: z.enum(['true', 'false']).default('false'),
+    COUPON_REDEEM_RATE_LIMIT: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(2_147_483_647)
+      .default(20),
+    COUPON_REDEEM_RATE_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(2_147_483_647)
+      .default(60),
     COUPON_REDEEM_CHAIN_ID: z
       .string()
       .regex(/^[1-9][0-9]{0,77}$/)

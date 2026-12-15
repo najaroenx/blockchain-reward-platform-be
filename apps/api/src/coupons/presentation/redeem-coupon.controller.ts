@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpException,
   Post,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -17,10 +18,12 @@ import {
   ApiHeader,
   ApiNotFoundResponse,
   ApiOperation,
+  ApiResponse,
   ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { Response } from 'express';
 import { z } from 'zod';
 import { VerifiedToken } from '../../auth/application/ports/token-verifier.port';
 import { CurrentAuthContext } from '../../auth/presentation/decorators/current-subject.decorator';
@@ -28,6 +31,7 @@ import { BearerAuthGuard } from '../../auth/presentation/guards/bearer-auth.guar
 import {
   RedeemAdmissionError,
   RedeemErrorCode,
+  RedeemRateLimitedError,
 } from '../application/redeem-admission.error';
 import { AdmitRedemptionUseCase } from '../application/use-cases/admit-redemption.use-case';
 import {
@@ -49,6 +53,7 @@ const errorStatus: Record<RedeemErrorCode, number> = {
   COUPON_TYPE_NOT_FOUND: 404,
   IDEMPOTENCY_KEY_IN_PROGRESS: 409,
   IDEMPOTENCY_KEY_REUSED: 409,
+  RATE_LIMITED: 429,
 };
 
 @ApiTags('Coupons')
@@ -102,6 +107,11 @@ export class RedeemCouponController {
     description:
       'The idempotency key is already in progress or assigned to a different request.',
   })
+  @ApiResponse({
+    status: 429,
+    description: 'The wallet owner reached the redemption request limit.',
+    headers: { 'Retry-After': { schema: { type: 'integer', minimum: 1 } } },
+  })
   @ApiServiceUnavailableResponse({
     description: 'Redemption admission is disabled.',
   })
@@ -109,6 +119,7 @@ export class RedeemCouponController {
     @CurrentAuthContext() identity: VerifiedToken,
     @Headers(keyHeader) key: string | undefined,
     @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response,
   ) {
     if (!key) {
       throw new HttpException(
@@ -143,6 +154,9 @@ export class RedeemCouponController {
     try {
       return await this.redeem.execute(identity, request.data.typeId, key);
     } catch (error) {
+      if (error instanceof RedeemRateLimitedError) {
+        response.setHeader('Retry-After', error.retryAfterSeconds);
+      }
       if (error instanceof RedeemAdmissionError) {
         throw new HttpException(
           { code: error.code, message: error.message },

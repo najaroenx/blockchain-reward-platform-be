@@ -80,4 +80,11 @@ export class ConfigService {
       ? { chainId, couponContractAddress: couponContractAddress.toLowerCase() }
       : null;
   }
+
+  get couponRedeemRateLimit() {
+    return {
+      limit: this.env.COUPON_REDEEM_RATE_LIMIT,
+      windowSeconds: this.env.COUPON_REDEEM_RATE_WINDOW_SECONDS,
+    };
+  }
 }

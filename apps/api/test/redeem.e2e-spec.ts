@@ -33,12 +33,14 @@ interface WalletFixture {
   sessionId: string;
 }
 
-async function testApp(enabled: boolean) {
+async function testApp(enabled: boolean, rateLimit = 20) {
   const env = jest.replaceProperty(process, 'env', {
     ...process.env,
     COUPON_REDEEM_ENABLED: String(enabled),
     COUPON_REDEEM_CHAIN_ID: chainId,
     COUPON_REDEEM_CONTRACT_ADDRESS: couponContractAddress,
+    COUPON_REDEEM_RATE_LIMIT: String(rateLimit),
+    COUPON_REDEEM_RATE_WINDOW_SECONDS: '60',
     AUTH_JWT_ISSUER: binding.issuer,
     AUTH_JWT_AUDIENCE: binding.audience,
     AUTH_SIGNING_PRIVATE_KEY_PEM: keys.privateKey
@@ -181,11 +183,16 @@ describe('Redeem admission (PostgreSQL e2e)', () => {
       await db.query('DELETE FROM idempotency_key WHERE scope = ANY($1)', [
         idempotencyScopes,
       ]);
+      const walletScopes = [
+        ...merchantIds.map((id) => 'merchant:' + id),
+        ...customerIds.map((id) => 'customer:' + id),
+      ];
+      await db.query(
+        'DELETE FROM coupon_redeem_rate_window WHERE actor_scope = ANY($1)',
+        [walletScopes],
+      );
       await db.query('DELETE FROM operation WHERE actor_scope = ANY($1)', [
-        [
-          ...merchantIds.map((id) => 'merchant:' + id),
-          ...customerIds.map((id) => 'customer:' + id),
-        ],
+        walletScopes,
       ]);
       await db.query(
         'DELETE FROM coupon_type_chain WHERE coupon_type_id = ANY($1)',
@@ -257,8 +264,97 @@ describe('Redeem admission (PostgreSQL e2e)', () => {
             },
           },
         },
-        responses: { '202': {} },
+        responses: {
+          '202': {},
+          '429': {
+            headers: { 'Retry-After': { schema: { type: 'integer' } } },
+          },
+        },
       });
+    }
+  });
+
+  it('shares the redemption budget across API instances and permits saved retries at the limit', async () => {
+    const owner = await seedWallet('CUSTOMER');
+    const anotherOwner = await seedWallet('CUSTOMER');
+    const token = await signer.sign(
+      owner.subject,
+      owner.sessionId,
+      tokenTtlSeconds,
+    );
+    const anotherToken = await signer.sign(
+      anotherOwner.subject,
+      anotherOwner.sessionId,
+      tokenTtlSeconds,
+    );
+    const first = await testApp(true, 2);
+    let second: INestApplication | undefined;
+    try {
+      second = await testApp(true, 2);
+      const send = (
+        instance: INestApplication,
+        route: string,
+        access: string,
+        key: string,
+      ) =>
+        request(instance.getHttpServer())
+          .post(route)
+          .set('Authorization', 'Bearer ' + access)
+          .set('Idempotency-Key', key)
+          .send({ typeId: '1' });
+      const results = await Promise.all(
+        Array.from({ length: 6 }, async (_, index) => {
+          const key = randomUUID();
+          const response = await send(
+            index % 2 ? first : second,
+            index % 2 ? path : alias,
+            token,
+            key,
+          );
+          return { key, response };
+        }),
+      );
+      const accepted = results.filter(
+        ({ response }) => response.status === 202,
+      );
+      const limited = results.filter(({ response }) => response.status === 429);
+      expect(accepted).toHaveLength(2);
+      expect(limited).toHaveLength(4);
+      for (const { key, response } of limited) {
+        expect(response.body.error.code).toBe('RATE_LIMITED');
+        const retry = Number(response.headers['retry-after']);
+        expect(retry).toBeGreaterThanOrEqual(1);
+        expect(retry).toBeLessThanOrEqual(60);
+        await expectNoReservation(key);
+      }
+
+      const scope = 'customer:' + owner.ownerId;
+      const operations = await db.query(
+        'SELECT o.id FROM operation o JOIN outbox b ON b.operation_id = o.id WHERE actor_scope = $1',
+        [scope],
+      );
+      expect(operations.map(({ id }) => id).sort()).toEqual(
+        accepted.map(({ response }) => response.body.operationId).sort(),
+      );
+      await send(second, alias, token, accepted[0].key).expect(
+        202,
+        accepted[0].response.body,
+      );
+      await send(second, alias, anotherToken, randomUUID()).expect(202);
+
+      await db.query(
+        "UPDATE coupon_redeem_rate_window SET started_at = now() - interval '61 seconds' WHERE actor_scope = $1",
+        [scope],
+      );
+      await send(first, path, token, limited[0].key).expect(202);
+      const [nextWindow] = await db.query(
+        'SELECT accepted_count FROM coupon_redeem_rate_window WHERE actor_scope = $1',
+        [scope],
+      );
+      expect(nextWindow.accepted_count).toBe(1);
+    } finally {
+      await second?.close();
+      await first.close();
     }
   });
 
@@ -496,16 +592,23 @@ describe('Redeem admission (PostgreSQL e2e)', () => {
     }
   });
 
-  it('rolls back the reservation and operation when enqueue fails and lets the client retry', async () => {
+  it('rolls back the quota, reservation and operation when enqueue fails and lets the client retry', async () => {
     const token = await signer.sign(
       customer.subject,
       customer.sessionId,
       tokenTtlSeconds,
     );
     const key = randomUUID();
+    const scope = 'customer:' + customer.ownerId;
+    const readBudget = () =>
+      db.query(
+        'SELECT started_at, accepted_count FROM coupon_redeem_rate_window WHERE actor_scope = $1',
+        [scope],
+      );
+    const budget = await readBudget();
     const [before] = await db.query(
       'SELECT count(*)::int AS count FROM operation WHERE actor_scope = $1',
-      ['customer:' + customer.ownerId],
+      [scope],
     );
     await db.query(`
       CREATE FUNCTION fail_redeem_test_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -523,9 +626,10 @@ describe('Redeem admission (PostgreSQL e2e)', () => {
       await expectNoReservation(key);
       const [after] = await db.query(
         'SELECT count(*)::int AS count FROM operation WHERE actor_scope = $1',
-        ['customer:' + customer.ownerId],
+        [scope],
       );
       expect(after.count).toBe(before.count);
+      expect(await readBudget()).toEqual(budget);
     } finally {
       await db.query(
         'DROP TRIGGER fail_redeem_test_outbox ON outbox; DROP FUNCTION fail_redeem_test_outbox();',
