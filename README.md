@@ -206,6 +206,14 @@ Resolve point types awaiting business configuration before reverting migration
 
 ทดสอบด้วย [Postman collection](postman/point-types.postman_collection.json) บนฐานทดสอบ ตั้ง `baseUrl` และใส่ `accessToken` จาก Login ในตัวแปร `pointTypeToken`
 
+## วันหมดอายุในหน้าตลาด
+
+Catalog คำนวณ `active` จากสถานะ listing และ `coupon_expires_at` ตอนอ่าน
+ค่า expiry เป็น Unix seconds จาก `Coupon.getCouponData(typeId).expireDate` ของ Coupon ที่ผูกกับ marketplace นั้น
+รายการใช้ได้ถึงสิ้นวินาทีหมดอายุ และจะออกจากหน้าตลาดทันทีที่เลยวินาทีนั้น
+แถว projection ที่ยังไม่มีวันหมดอายุจะออกจากหน้ารวม แต่ยังอ่านรายละเอียดได้
+ก่อนเปิดใช้กับข้อมูลเดิม ให้เติมวันหมดอายุจาก projection source ของ deployment ที่ตรวจสอบแล้ว
+
 ## Worker และ PostgreSQL
 
 ใช้ PostgreSQL ที่รัน TypeORM ถึง migration `1732600000018-WorkerAttempt` แล้ว

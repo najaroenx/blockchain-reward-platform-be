@@ -1,0 +1,105 @@
+{
+  "info": {
+    "name": "BE-0606 Marketplace listing expiry",
+    "description": "Run against a test marketplace projection. Set chainId, marketplaceAddress, visibleListingId, expiredListingId and unknownExpiryListingId for the seeded rows. The visible listing should be on the first page.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000"
+    },
+    {
+      "key": "chainId",
+      "value": ""
+    },
+    {
+      "key": "marketplaceAddress",
+      "value": ""
+    },
+    {
+      "key": "visibleListingId",
+      "value": ""
+    },
+    {
+      "key": "expiredListingId",
+      "value": ""
+    },
+    {
+      "key": "unknownExpiryListingId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "List active listings",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/marketplaces/{{chainId}}/{{marketplaceAddress}}/listings?limit=100"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('The market contains the active listing and omits expired and unknown expiries', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const { items } = pm.response.json();",
+              "  const listingIds = items.map(item => item.listingId);",
+              "  pm.expect(items.every(item => item.active)).to.equal(true);",
+              "  pm.expect(listingIds).to.include(pm.variables.get('visibleListingId'));",
+              "  pm.expect(listingIds).to.not.include(pm.variables.get('expiredListingId'));",
+              "  pm.expect(listingIds).to.not.include(pm.variables.get('unknownExpiryListingId'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Read the expired listing",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/marketplaces/{{chainId}}/{{marketplaceAddress}}/listings/{{expiredListingId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('The historic listing remains available and inactive', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().listing.listingId).to.equal(pm.variables.get('expiredListingId'));",
+              "  pm.expect(pm.response.json().listing.active).to.equal(false);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Read the listing with no known expiry",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/marketplaces/{{chainId}}/{{marketplaceAddress}}/listings/{{unknownExpiryListingId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('The historic listing remains available and inactive', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().listing.listingId).to.equal(pm.variables.get('unknownExpiryListingId'));",
+              "  pm.expect(pm.response.json().listing.active).to.equal(false);",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

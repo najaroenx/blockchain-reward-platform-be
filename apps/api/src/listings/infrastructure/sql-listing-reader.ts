@@ -13,6 +13,9 @@ import {
 } from '../application/ports/listing-reader.port';
 import { toDomainListing } from './mappers/listing.mapper';
 
+// The expiry second is inclusive. An unknown expiry does not qualify.
+const activeAt = 'listing.active AND listing.couponExpiresAt >= :nowSeconds';
+
 @Injectable()
 export class SqlListingReader implements ListingReaderPort {
   constructor(
@@ -37,18 +40,13 @@ export class SqlListingReader implements ListingReaderPort {
     limit: number,
     offset: number,
   ): Promise<ActiveListingsResult> {
-    const [rows, total] = await this.listings.findAndCount({
-      where: {
-        chainId: marketplace.chainId,
-        marketplaceAddress: marketplace.address,
-        active: true,
-      },
-      // listingId is VARCHAR, so this sorts lexicographically — same as the
-      // legacy-python column (also VARCHAR), not a numeric sort.
-      order: { listedAt: 'DESC', listingId: 'ASC' },
-      take: limit,
-      skip: offset,
-    });
+    const [rows, total] = await this.catalogQuery(marketplace)
+      .andWhere(activeAt)
+      .orderBy('listing.listedAt', 'DESC')
+      .addOrderBy('listing.listingId', 'ASC')
+      .take(limit)
+      .skip(offset)
+      .getManyAndCount();
     return { items: rows.map(toDomainListing), total };
   }
 
@@ -56,13 +54,25 @@ export class SqlListingReader implements ListingReaderPort {
     marketplace: Marketplace,
     listingId: string,
   ): Promise<Listing | null> {
-    const row = await this.listings.findOne({
-      where: {
+    const {
+      entities: [row],
+      raw: [result],
+    } = await this.catalogQuery(marketplace)
+      .andWhere({ listingId })
+      .addSelect(`COALESCE(${activeAt}, FALSE)`, 'effective_active')
+      .getRawAndEntities<{ effective_active: boolean }>();
+    return row
+      ? { ...toDomainListing(row), active: result.effective_active }
+      : null;
+  }
+
+  private catalogQuery(marketplace: Marketplace) {
+    return this.listings
+      .createQueryBuilder('listing')
+      .where({
         chainId: marketplace.chainId,
         marketplaceAddress: marketplace.address,
-        listingId,
-      },
-    });
-    return row ? toDomainListing(row) : null;
+      })
+      .setParameter('nowSeconds', Math.floor(Date.now() / 1000));
   }
 }

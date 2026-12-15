@@ -36,4 +36,13 @@ export class MarketplaceListingProjectionEntity {
 
   @Column({ name: 'listed_at', type: 'bigint' })
   listedAt: string;
+
+  @Column({
+    name: 'coupon_expires_at',
+    type: 'numeric',
+    precision: 78,
+    scale: 0,
+    nullable: true,
+  })
+  couponExpiresAt: string | null;
 }
