@@ -1,5 +1,7 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -7,32 +9,35 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import {
+  OperationKind,
+  OperationStatus,
+  operationKinds,
+  operationStatuses,
+} from '../../domain/operation-history';
 
-/**
- * Shape only, from the FEAT-13 (Operation Status + Webhook) dev pack's
- * `listOperations` query params — not wired to a real use-case yet (see
- * operations.controller.ts).
- */
 export class ListOperationsQueryDto {
+  @ApiPropertyOptional({ enum: operationStatuses })
   @IsOptional()
-  @IsString()
-  @MaxLength(40)
-  status?: string;
+  @IsIn(operationStatuses)
+  status?: OperationStatus;
 
+  @ApiPropertyOptional({ enum: operationKinds })
   @IsOptional()
-  @IsString()
-  @MaxLength(40)
-  kind?: string;
+  @IsIn(operationKinds)
+  kind?: OperationKind;
 
+  @ApiPropertyOptional({ maxLength: 256 })
   @IsOptional()
   @IsString()
-  @MaxLength(128)
+  @MaxLength(256)
   cursor?: string;
 
+  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 100 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(100)
-  limit?: number = 20;
+  limit = 20;
 }

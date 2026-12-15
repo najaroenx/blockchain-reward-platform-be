@@ -1,13 +1,32 @@
-/** Shape only, from the FEAT-13 dev pack's `OperationSummary` schema. */
+import { ApiProperty } from '@nestjs/swagger';
+import {
+  OperationKind,
+  OperationStatus,
+  operationKinds,
+  operationStatuses,
+} from '../../domain/operation-history';
+
 export class OperationSummaryResponseDto {
-  operationId: string;
-  kind: string;
-  status: string;
-  eventSeq: number;
-  createdAt: string;
+  @ApiProperty()
+  readonly operationId: string;
+
+  @ApiProperty({ enum: operationKinds })
+  readonly kind: OperationKind;
+
+  @ApiProperty({ enum: operationStatuses })
+  readonly status: OperationStatus;
+
+  @ApiProperty()
+  readonly eventSeq: number;
+
+  @ApiProperty({ format: 'date-time' })
+  readonly createdAt: string;
 }
 
 export class ListOperationsResponseDto {
-  items: OperationSummaryResponseDto[];
-  nextCursor: string | null;
+  @ApiProperty({ type: [OperationSummaryResponseDto] })
+  readonly items: readonly OperationSummaryResponseDto[];
+
+  @ApiProperty({ type: String, nullable: true })
+  readonly nextCursor: string | null;
 }
