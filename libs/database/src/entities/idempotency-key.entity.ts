@@ -18,6 +18,9 @@ export class IdempotencyKeyEntity {
   @Column({ name: 'operation_id', type: 'text', nullable: true })
   operationId: string | null;
 
+  @Column({ name: 'deposit_id', type: 'text', nullable: true })
+  depositId: string | null;
+
   @Column({ name: 'response_status', type: 'integer', nullable: true })
   responseStatus: number | null;
 
