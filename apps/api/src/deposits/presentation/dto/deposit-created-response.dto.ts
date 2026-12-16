@@ -10,14 +10,17 @@ export class DepositCreatedResponseDto {
   @ApiProperty({ example: '100500000000000000000' })
   amountBase: string;
 
-  @ApiProperty({ enum: ['PENDING_PAYMENT'] })
-  status: 'PENDING_PAYMENT';
+  @ApiProperty({ enum: ['PENDING_PAYMENT', 'CONFIRMED'] })
+  status: 'PENDING_PAYMENT' | 'CONFIRMED';
 
   @ApiProperty({
     format: 'uri',
-    example: 'https://payments.invalid/deposits/example',
+    type: String,
+    nullable: true,
+    description:
+      'Checkout URL for pending payments. Confirmed mock payments return null.',
   })
-  paymentUrl: string;
+  paymentUrl: string | null;
 
   @ApiProperty({ format: 'date-time' })
   expiresAt: string;

@@ -3,14 +3,25 @@ import { VerifiedToken } from '../../../auth/application/ports/token-verifier.po
 import { DepositStatus } from '../../domain/deposit';
 import { PaymentInstructions } from './deposit-payments.port';
 
-export const depositCreatedSchema = z.strictObject({
+const depositCreatedFields = {
   depositId: z.string(),
   amountSatang: z.string(),
   amountBase: z.string(),
-  status: z.literal('PENDING_PAYMENT'),
-  paymentUrl: z.url(),
   expiresAt: z.iso.datetime(),
-});
+};
+
+export const depositCreatedSchema = z.discriminatedUnion('status', [
+  z.strictObject({
+    ...depositCreatedFields,
+    status: z.literal('PENDING_PAYMENT'),
+    paymentUrl: z.url(),
+  }),
+  z.strictObject({
+    ...depositCreatedFields,
+    status: z.literal('CONFIRMED'),
+    paymentUrl: z.null(),
+  }),
+]);
 
 export type DepositCreated = z.infer<typeof depositCreatedSchema>;
 

@@ -78,14 +78,18 @@ export class DepositsUseCase {
   ): Promise<PaymentInstructions> {
     try {
       const checkout = await payments.prepare(reference, amountSatang);
-      const url = new URL(checkout.url);
       if (
         !checkout.reference.trim() ||
-        url.protocol !== 'https:' ||
-        url.username ||
-        url.password ||
         !(checkout.expiresAt.getTime() > Date.now())
       ) {
+        throw paymentUnavailable();
+      }
+      if (checkout.status === 'CONFIRMED') {
+        if (checkout.amountSatang !== amountSatang) throw paymentUnavailable();
+        return checkout;
+      }
+      const url = new URL(checkout.url);
+      if (url.protocol !== 'https:' || url.username || url.password) {
         throw paymentUnavailable();
       }
       return checkout;

@@ -90,12 +90,19 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
       await db.query('DELETE FROM idempotency_key WHERE scope = ANY($1)', [
         actors.map((actor) => scope(actor.merchantId)),
       ]);
+      const linkedWebhooks = await db.query<{ webhook_id: string }[]>(
+        "SELECT webhook_id FROM thb_deposit WHERE holder_kind = 'MERCHANT' AND holder_id = ANY($1) AND webhook_id IS NOT NULL",
+        [actors.map((actor) => actor.merchantId)],
+      );
       await db.query(
         "DELETE FROM thb_deposit WHERE holder_kind = 'MERCHANT' AND holder_id = ANY($1)",
         [actors.map((actor) => actor.merchantId)],
       );
       await db.query('DELETE FROM psp_webhook WHERE id = ANY($1)', [
-        fixtureWebhookIds,
+        [
+          ...fixtureWebhookIds,
+          ...linkedWebhooks.map(({ webhook_id }) => webhook_id),
+        ],
       ]);
       await db.query(
         'DELETE FROM login_attempt WHERE identifier_hash = ANY($1)',
@@ -139,6 +146,22 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
       .set('Authorization', 'Bearer ' + token)
       .set('Idempotency-Key', key)
       .send(body);
+  }
+
+  async function submitPending(token: string) {
+    const pending = jest
+      .spyOn(MockDepositPayments.prototype, 'prepare')
+      .mockImplementationOnce(async (reference) => ({
+        status: 'PENDING_PAYMENT',
+        reference,
+        url: 'https://payments.invalid/deposits/legacy-fixture',
+        expiresAt: new Date(Date.now() + 60_000),
+      }));
+    try {
+      return await submit(token).expect(201);
+    } finally {
+      pending.mockRestore();
+    }
   }
 
   it('documents authenticated create, replay and owner-only status', () => {
@@ -242,7 +265,7 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
     }
   }, 20_000);
 
-  it('commits one pending deposit for 20 concurrent requests across both routes', async () => {
+  it('confirms the exact mock payment once for 20 concurrent requests across both routes', async () => {
     const {
       body: { accessToken },
     } = await login();
@@ -263,25 +286,37 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
       ...payload,
       amountBase,
       depositId: expect.stringMatching(/^dep_/),
-      status: 'PENDING_PAYMENT',
-      paymentUrl: expect.stringMatching(/^https:\/\/payments\.invalid\//),
+      status: 'CONFIRMED',
+      paymentUrl: null,
       expiresAt: expect.any(String),
     });
     for (const response of replies) expect(response.body).toEqual(accepted);
     expect(
       await db.query(
-        `SELECT d.id, d.status, d.amount_satang, d.amount_base, d.webhook_id, k.response_status
-       FROM thb_deposit d JOIN idempotency_key k ON k.deposit_id = d.id WHERE k.scope = $1 AND k.key = $2`,
+        `SELECT d.id, d.status, d.amount_satang, d.amount_base, d.confirmed_at,
+                k.response_status, w.event_type, w.processed_at IS NOT NULL AS processed,
+                convert_from(w.raw_body, 'UTF8')::json AS evidence
+           FROM thb_deposit d
+           JOIN idempotency_key k ON k.deposit_id = d.id
+           JOIN psp_webhook w ON w.id = d.webhook_id AND w.provider = 'mock'
+          WHERE k.scope = $1 AND k.key = $2`,
         [scope(merchant.merchantId), key],
       ),
     ).toEqual([
       {
         id: accepted.depositId,
-        status: 'PENDING_PAYMENT',
+        status: 'CONFIRMED',
         amount_satang: '10050',
         amount_base: amountBase,
-        webhook_id: null,
+        confirmed_at: expect.any(Date),
         response_status: 201,
+        event_type: 'charge.complete',
+        processed: true,
+        evidence: {
+          depositId: accepted.depositId,
+          amountSatang: '10050',
+          simulated: true,
+        },
       },
     ]);
     expect(
@@ -335,9 +370,14 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
     await submit(accessToken, randomUUID(), { amountSatang: '2000' }).expect(
       201,
     );
-    await submit(accessToken, randomUUID(), { amountSatang: '5000000' }).expect(
-      201,
-    );
+    const maximum = await submit(accessToken, randomUUID(), {
+      amountSatang: '5000000',
+    }).expect(201);
+    expect(maximum.body).toMatchObject({
+      amountSatang: '5000000',
+      amountBase: '50000000000000000000000',
+      status: 'CONFIRMED',
+    });
     const lowerCap = await testApp(true, '10049');
     try {
       await submit(accessToken, randomUUID(), payload, path, lowerCap).expect(
@@ -358,7 +398,7 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
   it('reads real owner-scoped status for refreshed tokens and derives expiry without writing', async () => {
     const owner = await login();
     const foreign = await login(other);
-    const accepted = await submit(owner.body.accessToken).expect(201);
+    const accepted = await submitPending(owner.body.accessToken);
     const url = path + '/' + accepted.body.depositId;
     const before = await request(app.getHttpServer())
       .get(url)
@@ -409,7 +449,7 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
     const {
       body: { accessToken },
     } = await login();
-    const accepted = await submit(accessToken).expect(201);
+    const accepted = await submitPending(accessToken);
     const depositId = accepted.body.depositId;
     await expect(
       db.query("UPDATE thb_deposit SET status = 'CONFIRMED' WHERE id = $1", [
@@ -471,6 +511,12 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
         await db.query('SELECT id FROM thb_deposit WHERE provider_ref = $1', [
           reference,
         ]),
+      ).toEqual([]);
+      expect(
+        await db.query(
+          "SELECT id FROM psp_webhook WHERE provider = 'mock' AND provider_event_id = $1",
+          [reference],
+        ),
       ).toEqual([]);
     } finally {
       await db.query(

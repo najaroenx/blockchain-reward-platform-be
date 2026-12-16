@@ -80,7 +80,7 @@ export class DepositsController {
   @HttpCode(201)
   @Header('Cache-Control', 'no-store')
   @ApiOperation({
-    summary: 'Create a pending deposit and return checkout instructions',
+    summary: 'Create a deposit and return its payment status',
   })
   @ApiHeader({
     name: keyHeader,
@@ -106,7 +106,7 @@ export class DepositsController {
   @ApiCreatedResponse({ type: DepositCreatedResponseDto })
   @ApiOkResponse({
     type: DepositCreatedResponseDto,
-    description: 'Replay of the original payment instructions.',
+    description: 'Replay of the original deposit response.',
   })
   @ApiBadRequestResponse({ description: 'Invalid amount or Idempotency-Key.' })
   @ApiConflictResponse({

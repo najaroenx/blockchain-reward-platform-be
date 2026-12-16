@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, QueryFailedError } from 'typeorm';
 import { z } from 'zod';
 import { VerifiedToken } from '../../auth/application/ports/token-verifier.port';
+import { mockDepositProvider } from '../application/ports/deposit-payments.port';
 import {
   DepositError,
   DepositRateLimitedError,
@@ -120,14 +121,47 @@ export class PostgresDepositRepository extends DepositRepository {
       );
       if (inserted.length === 0) throw paymentUnavailable();
 
-      const body: DepositCreated = {
+      const details = {
         depositId,
         amountSatang,
         amountBase,
-        status: 'PENDING_PAYMENT',
-        paymentUrl: instructions.url,
         expiresAt: instructions.expiresAt.toISOString(),
       };
+      let body: DepositCreated;
+      if (instructions.status === 'CONFIRMED') {
+        if (
+          !this.config.mockDepositPaymentsEnabled ||
+          provider !== mockDepositProvider
+        ) {
+          throw paymentUnavailable();
+        }
+        const webhookId = `wh_mock_${depositId}`;
+        await db.query(
+          `INSERT INTO psp_webhook
+             (id, provider, provider_event_id, event_type, raw_body, signature, signature_ok, processed_at)
+           VALUES ($1, $2, $3, 'charge.complete', $4, 'local-mock-confirmation', true, clock_timestamp())`,
+          [
+            webhookId,
+            provider,
+            instructions.reference,
+            Buffer.from(
+              JSON.stringify({ depositId, amountSatang, simulated: true }),
+            ),
+          ],
+        );
+        await db.query(
+          `UPDATE thb_deposit SET status = 'CONFIRMED', webhook_id = $2, confirmed_at = clock_timestamp()
+            WHERE id = $1`,
+          [depositId, webhookId],
+        );
+        body = { ...details, status: 'CONFIRMED', paymentUrl: null };
+      } else {
+        body = {
+          ...details,
+          status: 'PENDING_PAYMENT',
+          paymentUrl: instructions.url,
+        };
+      }
       await db.query(
         `UPDATE idempotency_key SET deposit_id = $1, response_status = 201, response_body = $2
          WHERE scope = $3 AND key = $4`,

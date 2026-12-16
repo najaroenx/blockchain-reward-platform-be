@@ -16,7 +16,7 @@
   ],
   "item": [
     {
-      "name": "Create pending deposit",
+      "name": "Confirm a simulated deposit",
       "request": {
         "method": "POST",
         "header": [
@@ -61,10 +61,13 @@
             "exec": [
               "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
               "const deposit = pm.response.json();",
-              "pm.test('Exact base units', () => pm.expect(deposit.amountBase).to.eql('100500000000000000000'));",
-              "pm.test('Pending with mock checkout', () => {",
-              "  pm.expect(deposit.status).to.eql('PENDING_PAYMENT');",
-              "  pm.expect(deposit.paymentUrl).to.match(/^https:\\/\\/payments\\.invalid\\//);",
+              "pm.test('Exact requested amount', () => {",
+              "  pm.expect(deposit.amountSatang).to.eql('10050');",
+              "  pm.expect(deposit.amountBase).to.eql('100500000000000000000');",
+              "});",
+              "pm.test('Mock payment confirmed immediately', () => {",
+              "  pm.expect(deposit.status).to.eql('CONFIRMED');",
+              "  pm.expect(deposit.paymentUrl).to.be.null;",
               "});",
               "pm.collectionVariables.set('depositId', deposit.depositId);",
               "pm.collectionVariables.set('depositResponse', pm.response.text());"
@@ -134,7 +137,12 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "pm.test('No payment confirmation', () => pm.expect(pm.response.json().confirmedAt).to.be.null);"
+              "pm.test('Payment evidence is reflected in deposit status', () => {",
+              "  const deposit = pm.response.json();",
+              "  pm.expect(deposit.status).to.eql('CONFIRMED');",
+              "  pm.expect(deposit.confirmedAt).to.be.a('string');",
+              "  pm.expect(deposit.mint).to.be.null;",
+              "});"
             ]
           }
         }

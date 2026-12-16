@@ -1,15 +1,20 @@
 import {
   DepositPayments,
+  mockDepositProvider,
   PaymentInstructions,
 } from '../application/ports/deposit-payments.port';
 
 export class MockDepositPayments extends DepositPayments {
-  readonly provider = 'mock';
+  readonly provider = mockDepositProvider;
 
-  async prepare(reference: string): Promise<PaymentInstructions> {
+  async prepare(
+    reference: string,
+    amountSatang: string,
+  ): Promise<PaymentInstructions> {
     return {
       reference,
-      url: `https://payments.invalid/deposits/${reference}`,
+      status: 'CONFIRMED',
+      amountSatang,
       expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     };
   }

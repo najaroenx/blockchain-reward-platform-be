@@ -62,6 +62,7 @@ describe('DepositsUseCase', () => {
 
   it('prepares the same checkout reference across retries and persists the authorized merchant', async () => {
     payments.prepare.mockResolvedValue({
+      status: 'PENDING_PAYMENT',
       reference: 'psp_reference',
       url: accepted.paymentUrl,
       expiresAt: new Date(Date.now() + 60000),
@@ -117,6 +118,7 @@ describe('DepositsUseCase', () => {
     'rejects invalid checkout instructions %p without persisting a deposit',
     async ({ url, expiresIn }) => {
       payments.prepare.mockResolvedValue({
+        status: 'PENDING_PAYMENT',
         reference: 'psp_reference',
         url,
         expiresAt: new Date(Date.now() + expiresIn),
@@ -127,6 +129,18 @@ describe('DepositsUseCase', () => {
       expect(repository.create).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('rejects a successful payment for a different satang amount', async () => {
+    payments.prepare.mockResolvedValue({
+      status: 'CONFIRMED',
+      reference: 'psp_reference',
+      amountSatang: '10051',
+      expiresAt: new Date(Date.now() + 60000),
+    });
+    await expect(
+      service.create(identity, 'deposit-test-key', '10050'),
+    ).rejects.toMatchObject({ code: 'PAYMENT_UNAVAILABLE' });
+  });
 
   it('returns not found for a deposit outside the merchant query', async () => {
     repository.find.mockResolvedValue(null);

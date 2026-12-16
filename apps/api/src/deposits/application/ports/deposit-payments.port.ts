@@ -1,8 +1,12 @@
-export interface PaymentInstructions {
+export const mockDepositProvider = 'mock';
+
+export type PaymentInstructions = {
   readonly reference: string;
-  readonly url: string;
   readonly expiresAt: Date;
-}
+} & (
+  | { readonly status: 'PENDING_PAYMENT'; readonly url: string }
+  | { readonly status: 'CONFIRMED'; readonly amountSatang: string }
+);
 
 export abstract class DepositPayments {
   abstract readonly provider: string;
