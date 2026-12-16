@@ -46,22 +46,19 @@ export class DepositsUseCase {
         `Amount must be between ${this.limits.min} and ${this.limits.max} satang.`,
       );
     }
-    if (!this.payments) throw paymentUnavailable();
+    const payments = this.payments;
+    if (!payments) throw paymentUnavailable();
 
     const reference = sha256(
       JSON.stringify([depositScope(merchantId), idempotencyKey]),
-    );
-    const instructions = await this.preparePayment(
-      this.payments,
-      reference,
-      amountSatang,
     );
     return this.repository.create({
       ...request,
       merchantId,
       depositId: `dep_${reference}`,
-      provider: this.payments.provider,
-      instructions,
+      provider: payments.provider,
+      preparePayment: () =>
+        this.preparePayment(payments, reference, amountSatang),
     });
   }
 

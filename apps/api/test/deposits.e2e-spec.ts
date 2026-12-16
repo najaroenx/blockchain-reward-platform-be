@@ -6,6 +6,7 @@ import * as request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { Argon2PasswordHasher } from '../src/auth/infrastructure/hashing/argon2-password-hasher';
+import { MockDepositPayments } from '../src/deposits/infrastructure/mock-deposit-payments';
 
 const path = '/v1/deposits';
 const alias = '/api/v1/deposits';
@@ -29,12 +30,14 @@ function merchantFixture() {
   };
 }
 
-async function testApp(mock?: true, maxSatang = '5000000') {
+async function testApp(mock?: true, maxSatang = '5000000', limit = 20) {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     APP_ENV: 'test',
     DEPOSIT_MIN_SATANG: '2000',
     DEPOSIT_MAX_SATANG: maxSatang,
+    DEPOSIT_CHECKOUT_RATE_LIMIT: String(limit),
+    DEPOSIT_CHECKOUT_RATE_WINDOW_SECONDS: '60',
     AUTH_SIGNING_PRIVATE_KEY_PEM: keys.privateKey,
   };
   delete env.MOCK_DEPOSIT_PSP_ENABLED;
@@ -57,8 +60,10 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
   let db: DataSource;
   const merchant = merchantFixture();
   const other = merchantFixture();
+  const limitedMerchant = merchantFixture();
+  const separateMerchant = merchantFixture();
   const fixtureWebhookIds: string[] = [];
-  const actors = [merchant, other];
+  const actors = [merchant, other, limitedMerchant, separateMerchant];
   const scope = (merchantId: string) =>
     `merchant:${merchantId}:POST:/v1/deposits`;
 
@@ -157,13 +162,85 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
             },
           },
         },
-        responses: { '201': {}, '200': {} },
+        responses: {
+          '201': {},
+          '200': {},
+          '429': {
+            headers: { 'Retry-After': { schema: { type: 'integer' } } },
+          },
+        },
       });
       expect(spec.paths[route + '/{depositId}'].get).toMatchObject({
         security: [{ bearer: [] }],
       });
     }
   });
+
+  it('shares a merchant limit across API instances and stops excess requests before calling the PSP', async () => {
+    const access = (await login(limitedMerchant)).body.accessToken;
+    const separateAccess = (await login(separateMerchant)).body.accessToken;
+    const first = await testApp(true, undefined, 2);
+    let second: INestApplication | undefined;
+    const checkout = jest.spyOn(MockDepositPayments.prototype, 'prepare');
+    try {
+      second = await testApp(true, undefined, 2);
+      const responses = await Promise.all(
+        Array.from({ length: 6 }, async (_, index) => {
+          const key = randomUUID();
+          const response = await submit(
+            access,
+            key,
+            payload,
+            index % 2 ? path : alias,
+            index % 2 ? first : second,
+          );
+          return { key, response };
+        }),
+      );
+      const accepted = responses.filter(
+        ({ response }) => response.status === 201,
+      );
+      const limited = responses.filter(
+        ({ response }) => response.status === 429,
+      );
+      expect(accepted).toHaveLength(2);
+      expect(limited).toHaveLength(4);
+      expect(checkout).toHaveBeenCalledTimes(2);
+      for (const { response } of limited) {
+        expect(response.body.error.code).toBe('RATE_LIMITED');
+        expect(Number(response.headers['retry-after'])).toBeGreaterThanOrEqual(
+          1,
+        );
+        expect(Number(response.headers['retry-after'])).toBeLessThanOrEqual(60);
+      }
+      const reservations = await db.query(
+        'SELECT key FROM idempotency_key WHERE scope = $1 ORDER BY key',
+        [scope(limitedMerchant.merchantId)],
+      );
+      expect(reservations.map(({ key }) => key)).toEqual(
+        accepted.map(({ key }) => key).sort(),
+      );
+
+      await submit(access, accepted[0].key, payload, alias, second).expect(
+        200,
+        accepted[0].response.body,
+      );
+      expect(checkout).toHaveBeenCalledTimes(2);
+      await submit(separateAccess, randomUUID(), payload, alias, second).expect(
+        201,
+      );
+      await db.query(
+        "UPDATE thb_deposit SET created_at = now() - interval '61 seconds' WHERE holder_id = $1",
+        [limitedMerchant.merchantId],
+      );
+      await submit(access, limited[0].key, payload, path, first).expect(201);
+      expect(checkout).toHaveBeenCalledTimes(4);
+    } finally {
+      checkout.mockRestore();
+      await second?.close();
+      await first.close();
+    }
+  }, 20_000);
 
   it('commits one pending deposit for 20 concurrent requests across both routes', async () => {
     const {

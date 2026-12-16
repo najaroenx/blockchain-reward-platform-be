@@ -47,7 +47,7 @@ export interface DepositCheckout extends DepositRequest {
   readonly merchantId: string;
   readonly depositId: string;
   readonly provider: string;
-  readonly instructions: PaymentInstructions;
+  readonly preparePayment: () => Promise<PaymentInstructions>;
 }
 
 export interface DepositCreation {

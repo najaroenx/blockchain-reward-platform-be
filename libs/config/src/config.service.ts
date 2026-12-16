@@ -32,6 +32,13 @@ export class ConfigService {
     return this.env.MOCK_DEPOSIT_PSP_ENABLED === 'true';
   }
 
+  get depositCheckoutRateLimit() {
+    return {
+      limit: this.env.DEPOSIT_CHECKOUT_RATE_LIMIT,
+      windowSeconds: this.env.DEPOSIT_CHECKOUT_RATE_WINDOW_SECONDS,
+    };
+  }
+
   get host(): string {
     return this.env.HOST;
   }

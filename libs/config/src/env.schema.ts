@@ -48,6 +48,18 @@ export const ApiEnvSchema = z
     DEPOSIT_MIN_SATANG: satangLimit.prefault('2000'),
     DEPOSIT_MAX_SATANG: satangLimit.prefault('5000000'),
     MOCK_DEPOSIT_PSP_ENABLED: z.enum(['true', 'false']).default('false'),
+    DEPOSIT_CHECKOUT_RATE_LIMIT: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(2_147_483_647)
+      .default(20),
+    DEPOSIT_CHECKOUT_RATE_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(2_147_483_647)
+      .default(60),
     HOST: z.string().default('127.0.0.1'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     TRUSTED_PROXY_ADDRESSES: z

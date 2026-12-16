@@ -21,6 +21,7 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiResponse,
   ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
@@ -30,7 +31,11 @@ import { z } from 'zod';
 import { VerifiedToken } from '../../auth/application/ports/token-verifier.port';
 import { CurrentAuthContext } from '../../auth/presentation/decorators/current-subject.decorator';
 import { BearerAuthGuard } from '../../auth/presentation/guards/bearer-auth.guard';
-import { DepositError, DepositErrorCode } from '../application/deposit.error';
+import {
+  DepositError,
+  DepositErrorCode,
+  DepositRateLimitedError,
+} from '../application/deposit.error';
 import { DepositsUseCase } from '../application/use-cases/deposits.use-case';
 import { amountSatangPattern, amountSatangSchema } from '../domain/deposit';
 import { DepositCreatedResponseDto } from './dto/deposit-created-response.dto';
@@ -43,6 +48,7 @@ const statusByError: Record<DepositErrorCode, number> = {
   VALIDATION_FAILED: 400,
   IDEMPOTENCY_KEY_IN_PROGRESS: 409,
   IDEMPOTENCY_KEY_REUSED: 409,
+  RATE_LIMITED: 429,
   DEPOSIT_NOT_FOUND: 404,
   DEPOSIT_UNAVAILABLE: 503,
   PAYMENT_UNAVAILABLE: 503,
@@ -107,6 +113,11 @@ export class DepositsController {
     description:
       'The idempotency key is in progress or belongs to a different request.',
   })
+  @ApiResponse({
+    status: 429,
+    description: 'The merchant reached the checkout rate limit.',
+    headers: { 'Retry-After': { schema: { type: 'integer', minimum: 1 } } },
+  })
   async createDeposit(
     @CurrentAuthContext() identity: VerifiedToken,
     @Headers(keyHeader) key: string | undefined,
@@ -150,6 +161,9 @@ export class DepositsController {
       response.status(result.replayed ? 200 : 201);
       return result.body;
     } catch (error) {
+      if (error instanceof DepositRateLimitedError) {
+        response.setHeader('Retry-After', error.retryAfterSeconds);
+      }
       throw asHttpError(error);
     }
   }

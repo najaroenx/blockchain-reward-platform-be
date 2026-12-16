@@ -52,6 +52,10 @@ describe('DepositsUseCase', () => {
       merchantId: 'mch_test',
       saved: null,
     });
+    repository.create.mockImplementation(async ({ preparePayment }) => {
+      await preparePayment();
+      return { body: accepted, replayed: false };
+    });
     payments = new FakeDepositPayments();
     service = new DepositsUseCase(repository, payments, limits);
   });
@@ -62,7 +66,6 @@ describe('DepositsUseCase', () => {
       url: accepted.paymentUrl,
       expiresAt: new Date(Date.now() + 60000),
     });
-    repository.create.mockResolvedValue({ body: accepted, replayed: false });
     await expect(
       service.create(identity, 'deposit-test-key', '10050'),
     ).resolves.toEqual({ body: accepted, replayed: false });
@@ -121,7 +124,7 @@ describe('DepositsUseCase', () => {
       await expect(
         service.create(identity, 'deposit-test-key', '10050'),
       ).rejects.toMatchObject({ code: 'PAYMENT_UNAVAILABLE' });
-      expect(repository.create).not.toHaveBeenCalled();
+      expect(repository.create).toHaveBeenCalledTimes(1);
     },
   );
 

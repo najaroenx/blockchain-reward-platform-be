@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@app/config';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, QueryFailedError } from 'typeorm';
 import { z } from 'zod';
 import { VerifiedToken } from '../../auth/application/ports/token-verifier.port';
 import {
   DepositError,
+  DepositRateLimitedError,
   paymentUnavailable,
   unauthenticatedDeposit,
 } from '../application/deposit.error';
@@ -50,7 +52,10 @@ const databaseErrorSchema = z.object({
 
 @Injectable()
 export class PostgresDepositRepository extends DepositRepository {
-  constructor(private readonly dataSource: DataSource) {
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly config: ConfigService,
+  ) {
     super();
   }
 
@@ -92,14 +97,16 @@ export class PostgresDepositRepository extends DepositRepository {
         return { body, replayed: true };
       }
 
-      const { merchantId, depositId, provider, amountSatang, instructions } =
-        checkout;
+      const { merchantId, depositId, provider, amountSatang } = checkout;
+      await this.checkCheckoutRate(db, merchantId);
+      const instructions = await checkout.preparePayment();
       const amountBase = satangToBase(amountSatang);
       const inserted = await db.query<unknown[]>(
         `INSERT INTO thb_deposit
-           (id, holder_kind, holder_id, provider, provider_ref, amount_satang, amount_base, expires_at)
-         SELECT $1, 'MERCHANT', $2, $3, $4, $5::bigint, $6, $7::timestamptz
-          WHERE $7::timestamptz > clock_timestamp()
+           (id, holder_kind, holder_id, provider, provider_ref, amount_satang, amount_base, created_at, expires_at)
+         SELECT $1, 'MERCHANT', $2, $3, $4, $5::bigint, $6, stamp.created_at, $7::timestamptz
+           FROM (SELECT clock_timestamp() AS created_at) stamp
+          WHERE $7::timestamptz > stamp.created_at
          RETURNING id`,
         [
           depositId,
@@ -128,6 +135,24 @@ export class PostgresDepositRepository extends DepositRepository {
       );
       return { body, replayed: false };
     });
+  }
+
+  private async checkCheckoutRate(db: EntityManager, merchantId: string) {
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `deposit-checkout-rate:${merchantId}`,
+    ]);
+    const { limit, windowSeconds } = this.config.depositCheckoutRateLimit;
+    const [previous] = await db.query<{ retry_after: number }[]>(
+      `SELECT greatest(1, ceil(extract(epoch FROM created_at - statement_timestamp()) + $3::integer))::integer
+           AS retry_after
+         FROM thb_deposit
+        WHERE holder_kind = 'MERCHANT' AND holder_id = $1
+          AND created_at > statement_timestamp() - $3::integer * interval '1 second'
+        ORDER BY created_at DESC
+        LIMIT 1 OFFSET ($2::bigint - 1)`,
+      [merchantId, limit, windowSeconds],
+    );
+    if (previous) throw new DepositRateLimitedError(previous.retry_after);
   }
 
   async find(

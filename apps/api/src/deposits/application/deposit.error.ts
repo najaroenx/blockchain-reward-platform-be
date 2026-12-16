@@ -4,12 +4,19 @@ export type DepositErrorCode =
   | 'IDEMPOTENCY_KEY_IN_PROGRESS'
   | 'IDEMPOTENCY_KEY_REUSED'
   | 'DEPOSIT_NOT_FOUND'
+  | 'RATE_LIMITED'
   | 'DEPOSIT_UNAVAILABLE'
   | 'PAYMENT_UNAVAILABLE';
 
 export class DepositError extends Error {
   constructor(readonly code: DepositErrorCode, message: string) {
     super(message);
+  }
+}
+
+export class DepositRateLimitedError extends DepositError {
+  constructor(readonly retryAfterSeconds: number) {
+    super('RATE_LIMITED', 'Too many deposit checkouts for this merchant.');
   }
 }
 
