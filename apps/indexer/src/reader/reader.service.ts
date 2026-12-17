@@ -9,6 +9,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { FinalityService } from '../finality/finality.service';
 import { projectMarketplaceCatalog } from '../projector/marketplace-catalog';
 import { applyDecodedEvents, ProjectorRejected } from '../projector/registry';
+import { projectThbMints } from '../projector/thb-mint';
 import { ChainChanged, ChainReader } from './chain-reader';
 import { canonicalHash, findForkBlock } from '../reorg/detect';
 import { handleReorg } from '../reorg/handle';
@@ -132,7 +133,14 @@ export class ReaderService
           events: batch.reduce((total, { logs }) => total + logs.length, 0),
         });
       }
-      if (this.settings.INDEXER_CONTRACT_ABI) {
+      if (this.settings.INDEXER_THB_MINT_ENABLED === 'true') {
+        const minted = await projectThbMints(
+          client,
+          this.lease.owner,
+          this.settings,
+        );
+        if (minted) this.logger.log({ event: 'thb_mints_finalized', minted });
+      } else if (this.settings.INDEXER_CONTRACT_ABI) {
         const applied = await applyDecodedEvents(client, this.lease.owner);
         if (applied)
           this.logger.log({ event: 'indexer_events_projected', applied });

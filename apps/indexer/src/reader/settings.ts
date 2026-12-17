@@ -19,6 +19,7 @@ const schema = z
     INDEXER_CONTRACT_ADDRESS: address,
     INDEXER_CONTRACT_ABI: z.enum(contractAbis).optional(),
     INDEXER_MARKETPLACE_COUPON_ADDRESS: address.optional(),
+    INDEXER_THB_MINT_ENABLED: z.enum(['true', 'false']).default('false'),
     INDEXER_START_BLOCK: z.coerce.number().int().positive(),
     INDEXER_START_BLOCK_HASH: hash,
     INDEXER_BATCH_SIZE: z.coerce.number().int().min(1).max(25).default(5),
@@ -38,6 +39,14 @@ const schema = z
     {
       path: ['INDEXER_MARKETPLACE_COUPON_ADDRESS'],
       message: 'Marketplace projection requires a Marketplace ABI',
+    },
+  )
+  .refine(
+    ({ INDEXER_THB_MINT_ENABLED, INDEXER_CONTRACT_ABI }) =>
+      INDEXER_THB_MINT_ENABLED === 'false' || INDEXER_CONTRACT_ABI === 'THB',
+    {
+      path: ['INDEXER_THB_MINT_ENABLED'],
+      message: 'THB mint projection requires the THB ABI',
     },
   );
 
