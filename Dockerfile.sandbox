@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1
+
+FROM hyperledger/besu:24.12.0 AS besu
+FROM node:22-bookworm-slim AS node-runtime
+
+FROM eclipse-temurin:21-jre-noble AS sandbox-base
+COPY --from=node-runtime /usr/local /usr/local
+WORKDIR /app
+
+FROM sandbox-base AS build
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --prefer-offline
+COPY nest-cli.json tsconfig.json tsconfig.build.json ./
+COPY libs ./libs
+COPY apps ./apps
+RUN npm run build -- api \
+ && npm run build -- worker \
+ && npm run build -- indexer \
+ && npx tsc libs/database/src/migrations/*.ts \
+      --outDir dist/migrations \
+      --module commonjs \
+      --target ES2021 \
+      --skipLibCheck
+
+FROM sandbox-base AS sandbox
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      postgresql \
+      postgresql-client \
+      gosu \
+      curl \
+      ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=besu /opt/besu /opt/besu
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --prefer-offline
+COPY --from=build /app/dist ./dist
+COPY sandbox ./sandbox
+RUN chmod +x /app/sandbox/entrypoint.sh && mkdir -p /data
+
+EXPOSE 3000 3001 8545 5432
+VOLUME ["/data"]
+STOPSIGNAL SIGTERM
+
+HEALTHCHECK --interval=5s --timeout=3s --start-period=45s --retries=12 \
+  CMD curl -fsS http://127.0.0.1:3000/readyz >/dev/null || exit 1
+
+ENTRYPOINT ["/app/sandbox/entrypoint.sh"]

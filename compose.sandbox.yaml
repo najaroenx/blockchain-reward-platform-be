@@ -1,0 +1,21 @@
+services:
+  sandbox:
+    image: ${SANDBOX_IMAGE:-reward-platform-sandbox:local}
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    stop_grace_period: 30s
+    stop_signal: SIGTERM
+    ports:
+      - "127.0.0.1:${SANDBOX_API_PORT:-3000}:3000"
+      - "127.0.0.1:${SANDBOX_INDEXER_PORT:-3001}:3001"
+      - "127.0.0.1:${SANDBOX_RPC_PORT:-8545}:8545"
+    environment:
+      APP_ENV: development
+      POINT_TYPE_ADMISSION_ENABLED: "true"
+      AUTH_ACCESS_TOKEN_TTL_SECONDS: "86400"
+    volumes:
+      - reward_sandbox_data:/data
+
+volumes:
+  reward_sandbox_data:
