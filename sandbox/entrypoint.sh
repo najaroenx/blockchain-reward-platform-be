@@ -20,10 +20,12 @@ API_PID=""
 WORKER_PID=""
 INDEXER_PID=""
 BESU_PID=""
+VAULT_PID=""
+KMS_PID=""
 
 shutdown() {
   echo "[sandbox] Shutting down services..."
-  for pid in "${API_PID}" "${WORKER_PID}" "${INDEXER_PID}"; do
+  for pid in "${API_PID}" "${WORKER_PID}" "${INDEXER_PID}" "${KMS_PID}" "${VAULT_PID}"; do
     if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
       kill -TERM "${pid}" 2>/dev/null || true
     fi
@@ -60,6 +62,32 @@ SANDBOX_VALIDATOR_KEY_FILE="${BESU_DATA}/validator.key" \
 SANDBOX_AUTH_PEM_FILE="${DATA_DIR}/auth-signing-key.pem" \
   node /app/sandbox/prepare-keys.mjs
 
+VAULT_ROOT_TOKEN="${VAULT_DEV_ROOT_TOKEN_ID:-sandbox-root-token}"
+echo "[sandbox] Starting HashiCorp Vault dev server (:8200)..."
+VAULT_ADDR="http://127.0.0.1:8200" \
+  vault server -dev \
+  -dev-root-token-id="${VAULT_ROOT_TOKEN}" \
+  -dev-listen-address="0.0.0.0:8200" \
+  > "${DATA_DIR}/vault.log" 2>&1 &
+VAULT_PID=$!
+
+for _ in $(seq 1 30); do
+  if VAULT_ADDR="http://127.0.0.1:8200" vault status >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
+VAULT_ADDR="http://127.0.0.1:8200" VAULT_TOKEN="${VAULT_ROOT_TOKEN}" \
+  vault secrets enable transit >/dev/null 2>&1 || true
+
+echo "[sandbox] Starting local AWS KMS emulator (:4566)..."
+SANDBOX_DATA_DIR="${DATA_DIR}" \
+KMS_PORT="4566" \
+AWS_REGION="${MERCHANT_WALLET_KMS_REGION:-ap-southeast-1}" \
+  node /app/sandbox/kms-local.mjs \
+  > "${DATA_DIR}/kms.log" 2>&1 &
+KMS_PID=$!
+
 echo "[sandbox] Starting Hyperledger Besu QBFT single-node (chainId=235)..."
 /opt/besu/bin/besu \
   --genesis-file=/app/sandbox/besu/genesis.json \
@@ -71,7 +99,14 @@ BESU_PID=$!
 
 RPC_URL="http://127.0.0.1:8545" \
 CHAIN_ID="235" \
-SANDBOX_DATA_DIR="${DATA_DIR}" \
+SAMERCHANT_WALLET_KMS_REGION="${MERCHANT_WALLET_KMS_REGION:-ap-southeast-1}" \
+  AWS_ENDPOINT_URL_KMS="http://127.0.0.1:4566" \
+  AWS_ACCESS_KEY_ID="local-only" \
+  AWS_SECRET_ACCESS_KEY="local-only" \
+  AWS_EC2_METADATA_DISABLED="true" \
+  VAULT_ADDR="http://127.0.0.1:8200" \
+  VAULT_TOKEN="${VAULT_ROOT_TOKEN}" \
+  NDBOX_DATA_DIR="${DATA_DIR}" \
   node /app/sandbox/bootstrap.mjs
 
 set -a
@@ -126,18 +161,20 @@ env -i \
   CHAIN_ID="${CHAIN_ID}" \
   INDEXER_CONTRACT_ADDRESS="${INDEXER_CONTRACT_ADDRESS}" \
   INDEXER_CONTRACT_ABI="${INDEXER_CONTRACT_ABI}" \
-  INDEXER_START_BLOCK="${INDEXER_START_BLOCK}" \
-  INDEXER_START_BLOCK_HASH="${INDEXER_START_BLOCK_HASH}" \
-  INDEXER_POLL_MS="${INDEXER_POLL_MS:-1000}" \
-  node /app/dist/apps/indexer/main.js &
-INDEXER_PID=$!
-
-echo "=================================================================="
-echo " Reward Platform + Besu QBFT Sandbox Ready"
+  INDEXER_START_BLOCK="${INDEXER_ST+ Vault/KMS Sandbox Ready"
 echo " - API & Swagger : http://127.0.0.1:${API_PORT:-3000}/docs"
 echo " - Indexer       : http://127.0.0.1:${INDEXER_PORT:-3001}/"
 echo " - Besu JSON-RPC : http://127.0.0.1:8545 (chainId=${CHAIN_ID})"
+echo " - HashiCorp Vault UI : http://127.0.0.1:8200/ui/ (token: ${VAULT_ROOT_TOKEN})"
+echo " - Local AWS KMS : http://127.0.0.1:4566 (region=${MERCHANT_WALLET_KMS_REGION:-ap-southeast-1})"
 echo " - Coupon        : ${COUPON_CONTRACT_ADDRESS}"
+echo " - Marketplace   : ${MARKETPLACE_CONTRACT_ADDRESS}"
+echo " - THB           : ${THB_CONTRACT_ADDRESS}"
+echo " - Vault Contract: ${VAULT_CONTRACT_ADDRESS}"
+echo " - Login         : owner@shop.example / correct-horse-battery-staple"
+echo "=================================================================="
+
+wait -n "${BESU_PID}" "${VAULT_PID}" "${KMS        : ${COUPON_CONTRACT_ADDRESS}"
 echo " - Marketplace   : ${MARKETPLACE_CONTRACT_ADDRESS}"
 echo " - THB           : ${THB_CONTRACT_ADDRESS}"
 echo " - Vault         : ${VAULT_CONTRACT_ADDRESS}"

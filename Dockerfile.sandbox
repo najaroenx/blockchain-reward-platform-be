@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 
 FROM hyperledger/besu:24.12.0 AS besu
+FROM hashicorp/vault:2.2.2 AS vault
 FROM node:22-bookworm-slim AS node-runtime
 
 FROM eclipse-temurin:21-jre-noble AS sandbox-base
@@ -34,13 +35,14 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=besu /opt/besu /opt/besu
+COPY --from=vault /bin/vault /usr/local/bin/vault
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --prefer-offline
 COPY --from=build /app/dist ./dist
 COPY sandbox ./sandbox
 RUN chmod +x /app/sandbox/entrypoint.sh && mkdir -p /data
 
-EXPOSE 3000 3001 8545 5432
+EXPOSE 3000 3001 4566 5432 8200 8545
 VOLUME ["/data"]
 STOPSIGNAL SIGTERM
 
