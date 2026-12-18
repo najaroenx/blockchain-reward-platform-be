@@ -13,6 +13,7 @@ COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --prefer-offline
 COPY nest-cli.json tsconfig.json tsconfig.build.json ./
 COPY libs ./libs
+COPY legacy-python/src/marketplace/infrastructure/blockchain/abi/*.json ./legacy-python/src/marketplace/infrastructure/blockchain/abi/
 COPY apps ./apps
 RUN npm run build -- api \
  && npm run build -- worker \

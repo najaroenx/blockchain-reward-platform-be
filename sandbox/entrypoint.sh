@@ -99,14 +99,7 @@ BESU_PID=$!
 
 RPC_URL="http://127.0.0.1:8545" \
 CHAIN_ID="235" \
-SAMERCHANT_WALLET_KMS_REGION="${MERCHANT_WALLET_KMS_REGION:-ap-southeast-1}" \
-  AWS_ENDPOINT_URL_KMS="http://127.0.0.1:4566" \
-  AWS_ACCESS_KEY_ID="local-only" \
-  AWS_SECRET_ACCESS_KEY="local-only" \
-  AWS_EC2_METADATA_DISABLED="true" \
-  VAULT_ADDR="http://127.0.0.1:8200" \
-  VAULT_TOKEN="${VAULT_ROOT_TOKEN}" \
-  NDBOX_DATA_DIR="${DATA_DIR}" \
+SANDBOX_DATA_DIR="${DATA_DIR}" \
   node /app/sandbox/bootstrap.mjs
 
 set -a
@@ -132,6 +125,13 @@ env -i \
   POINT_TYPE_ADMISSION_ENABLED="${POINT_TYPE_ADMISSION_ENABLED:-true}" \
   AUTH_ACCESS_TOKEN_TTL_SECONDS="${AUTH_ACCESS_TOKEN_TTL_SECONDS:-86400}" \
   AUTH_SIGNING_PRIVATE_KEY_PEM="${AUTH_SIGNING_PRIVATE_KEY_PEM}" \
+  MERCHANT_WALLET_KMS_REGION="${MERCHANT_WALLET_KMS_REGION:-ap-southeast-1}" \
+  AWS_ENDPOINT_URL_KMS="http://127.0.0.1:4566" \
+  AWS_ACCESS_KEY_ID="local-only" \
+  AWS_SECRET_ACCESS_KEY="local-only" \
+  AWS_EC2_METADATA_DISABLED="true" \
+  VAULT_ADDR="http://127.0.0.1:8200" \
+  VAULT_TOKEN="${VAULT_ROOT_TOKEN}" \
   node /app/dist/apps/api/main.js &
 API_PID=$!
 
@@ -161,27 +161,27 @@ env -i \
   CHAIN_ID="${CHAIN_ID}" \
   INDEXER_CONTRACT_ADDRESS="${INDEXER_CONTRACT_ADDRESS}" \
   INDEXER_CONTRACT_ABI="${INDEXER_CONTRACT_ABI}" \
-  INDEXER_START_BLOCK="${INDEXER_ST+ Vault/KMS Sandbox Ready"
-echo " - API & Swagger : http://127.0.0.1:${API_PORT:-3000}/docs"
-echo " - Indexer       : http://127.0.0.1:${INDEXER_PORT:-3001}/"
-echo " - Besu JSON-RPC : http://127.0.0.1:8545 (chainId=${CHAIN_ID})"
+  INDEXER_START_BLOCK="${INDEXER_START_BLOCK}" \
+  INDEXER_START_BLOCK_HASH="${INDEXER_START_BLOCK_HASH}" \
+  INDEXER_POLL_MS="${INDEXER_POLL_MS:-1000}" \
+  node /app/dist/apps/indexer/main.js &
+INDEXER_PID=$!
+
+echo "=================================================================="
+echo " Reward Platform + Besu QBFT + Vault/KMS Sandbox Ready"
+echo " - API & Swagger      : http://127.0.0.1:${API_PORT:-3000}/docs"
+echo " - Indexer            : http://127.0.0.1:${INDEXER_PORT:-3001}/"
+echo " - Besu JSON-RPC      : http://127.0.0.1:8545 (chainId=${CHAIN_ID})"
 echo " - HashiCorp Vault UI : http://127.0.0.1:8200/ui/ (token: ${VAULT_ROOT_TOKEN})"
-echo " - Local AWS KMS : http://127.0.0.1:4566 (region=${MERCHANT_WALLET_KMS_REGION:-ap-southeast-1})"
-echo " - Coupon        : ${COUPON_CONTRACT_ADDRESS}"
-echo " - Marketplace   : ${MARKETPLACE_CONTRACT_ADDRESS}"
-echo " - THB           : ${THB_CONTRACT_ADDRESS}"
-echo " - Vault Contract: ${VAULT_CONTRACT_ADDRESS}"
-echo " - Login         : owner@shop.example / correct-horse-battery-staple"
+echo " - Local AWS KMS      : http://127.0.0.1:4566 (region=${MERCHANT_WALLET_KMS_REGION:-ap-southeast-1})"
+echo " - Coupon             : ${COUPON_CONTRACT_ADDRESS}"
+echo " - Marketplace        : ${MARKETPLACE_CONTRACT_ADDRESS}"
+echo " - THB                : ${THB_CONTRACT_ADDRESS}"
+echo " - Vault Contract     : ${VAULT_CONTRACT_ADDRESS}"
+echo " - Login              : owner@shop.example / correct-horse-battery-staple"
 echo "=================================================================="
 
-wait -n "${BESU_PID}" "${VAULT_PID}" "${KMS        : ${COUPON_CONTRACT_ADDRESS}"
-echo " - Marketplace   : ${MARKETPLACE_CONTRACT_ADDRESS}"
-echo " - THB           : ${THB_CONTRACT_ADDRESS}"
-echo " - Vault         : ${VAULT_CONTRACT_ADDRESS}"
-echo " - Login         : owner@shop.example / correct-horse-battery-staple"
-echo "=================================================================="
-
-wait -n "${BESU_PID}" "${API_PID}" "${WORKER_PID}" "${INDEXER_PID}"
+wait -n "${BESU_PID}" "${VAULT_PID}" "${KMS_PID}" "${API_PID}" "${WORKER_PID}" "${INDEXER_PID}"
 EXIT_CODE=$?
 echo "[sandbox] A child process exited with code ${EXIT_CODE}; stopping container..."
 shutdown
