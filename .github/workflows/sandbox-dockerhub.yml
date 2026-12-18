@@ -30,6 +30,7 @@ jobs:
     env:
       CONTRACT_REPO: corp-ais/blockchain-coupon-marketplace-loyalty
       SANDBOX_IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/reward-platform-sandbox
+      HAS_CONTRACT_SSH_KEY: ${{ secrets.CONTRACT_REPO_SSH_KEY != '' }}
 
     steps:
       - name: Checkout backend repository
@@ -38,7 +39,17 @@ jobs:
           ref: ${{ github.event.inputs.backend_ref || github.event.client_payload.backend_ref || '' }}
           path: backend
 
-      - name: Checkout smart contract repository
+      - name: Checkout smart contract repository (SSH deploy key)
+        if: env.HAS_CONTRACT_SSH_KEY == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.CONTRACT_REPO }}
+          ref: ${{ github.event.inputs.contract_ref || github.event.client_payload.ref || 'main' }}
+          ssh-key: ${{ secrets.CONTRACT_REPO_SSH_KEY }}
+          path: contract-repo
+
+      - name: Checkout smart contract repository (PAT fallback)
+        if: env.HAS_CONTRACT_SSH_KEY != 'true'
         uses: actions/checkout@v4
         with:
           repository: ${{ env.CONTRACT_REPO }}
