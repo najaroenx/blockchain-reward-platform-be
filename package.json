@@ -28,7 +28,8 @@
     "migration:revert": "npm run typeorm -- migration:revert",
     "migration:show": "npm run typeorm -- migration:show",
     "seed": "ts-node -r tsconfig-paths/register scripts/seed.ts",
-    "indexer:replay": "ts-node apps/indexer/src/replay/main.ts"
+    "indexer:replay": "ts-node apps/indexer/src/replay/main.ts",
+    "sandbox:sync-contracts": "ts-node scripts/sync-sandbox-contracts.ts"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.709.0",

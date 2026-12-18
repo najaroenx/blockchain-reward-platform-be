@@ -8,6 +8,8 @@
 !apps/**
 !libs/
 !libs/**
+!sandbox/
+!sandbox/**
 !legacy-python/src/marketplace/infrastructure/blockchain/abi/*.json
 !scripts/
 !scripts/merchant-local/

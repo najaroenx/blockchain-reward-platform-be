@@ -101,11 +101,13 @@ export class EvmCouponTypeChain implements CouponTypeChain {
           '127.0.0.1',
           '[::1]',
           'host.docker.internal',
+          'besu-node',
+          'chain',
         ];
         if (
           env.APP_ENV === 'production' ||
           !localHosts.includes(new URL(settings.RPC_URL).hostname) ||
-          ![1337, 31337].includes(settings.CHAIN_ID)
+          ![235, 1337, 31337].includes(settings.CHAIN_ID)
         ) {
           throw new Error(
             'Coupon local private keys require a local development chain.',
