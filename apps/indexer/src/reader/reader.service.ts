@@ -9,6 +9,10 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { keccak256 } from 'ethers';
 import { sandboxThbRuntimeHash } from '@app/contracts';
 import { FinalityService } from '../finality/finality.service';
+import {
+  projectListingOperations,
+  resolveListingProjectorDeployment,
+} from '../projector/listing-operations';
 import { projectMarketplaceCatalog } from '../projector/marketplace-catalog';
 import { applyDecodedEvents, ProjectorRejected } from '../projector/registry';
 import { projectThbReceipts } from '../projector/thb-mint';
@@ -27,6 +31,7 @@ export class ReaderService
   private readonly shutdown = new AbortController();
   private running: Promise<void> | undefined;
   private lastReceiptStep = '';
+  private lastListingReceiptStep = '';
   private deploymentVerified = false;
 
   constructor(
@@ -154,6 +159,20 @@ export class ReaderService
           this.settings,
           signal,
           this.lastReceiptStep,
+        );
+      }
+      const listingDeployment = resolveListingProjectorDeployment(
+        this.settings,
+      );
+      if (listingDeployment) {
+        this.lastListingReceiptStep = await projectListingOperations(
+          client,
+          this.lease.owner,
+          this.chain,
+          this.settings,
+          listingDeployment,
+          signal,
+          this.lastListingReceiptStep,
         );
       }
       if (

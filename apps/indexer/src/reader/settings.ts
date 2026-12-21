@@ -19,6 +19,11 @@ const schema = z
     INDEXER_CONTRACT_ADDRESS: address,
     INDEXER_CONTRACT_ABI: z.enum(contractAbis).optional(),
     INDEXER_MARKETPLACE_COUPON_ADDRESS: address.optional(),
+    MARKETPLACE_CONTRACT_ADDRESS: address.optional(),
+    MARKETPLACE_CONTRACT_ABI: z
+      .enum(['Marketplace', 'MarketplaceUpgradeable'])
+      .optional(),
+    COUPON_CONTRACT_ADDRESS: address.optional(),
     THB_CONTRACT_ADDRESS: address.optional(),
     INDEXER_THB_MINT_ENABLED: z.enum(['true', 'false']).default('false'),
     INDEXER_START_BLOCK: z.coerce.number().int().positive(),

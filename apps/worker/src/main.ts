@@ -8,6 +8,12 @@ import {
   prepareCouponType,
 } from './coupon-types/infrastructure/prepare-coupon-type.handler';
 import { SignedStepBroadcaster } from './infrastructure/signed-step-broadcaster';
+import { ListingCreateCoordinator } from './listings/listing-create-coordinator';
+import { connectMarketplaceChain } from './listings/marketplace-chain';
+import {
+  listingCreateKind,
+  prepareListingCreate,
+} from './listings/prepare-listing-create.handler';
 import { OperationHandler } from './runtime/outbox';
 import { WorkerSettings } from './runtime/settings';
 import { connectThbChain } from './thb-mint/thb-chain';
@@ -27,7 +33,11 @@ async function bootstrap() {
   const providers: Provider[] = [DepositReconciler];
   const chains: { close(): void }[] = [];
   try {
-    if (env.COUPON_CONTRACT_ADDRESS || env.THB_MINT_ENABLED !== 'true') {
+    if (
+      env.COUPON_CONTRACT_RUNTIME_HASH ||
+      (env.THB_MINT_ENABLED !== 'true' &&
+        env.MARKETPLACE_LISTING_ENABLED !== 'true')
+    ) {
       const coupon = await connectCouponTypeChain(env);
       chains.push(coupon);
       handlers.set(couponTypeCreateKind, prepareCouponType(coupon));
@@ -35,6 +45,16 @@ async function bootstrap() {
         provide: CouponTypeBroadcaster,
         useFactory: () =>
           new CouponTypeBroadcaster(settings.databaseUrl, coupon),
+      });
+    }
+    if (env.MARKETPLACE_LISTING_ENABLED === 'true') {
+      const marketplace = await connectMarketplaceChain(env);
+      chains.push(marketplace);
+      handlers.set(listingCreateKind, prepareListingCreate(marketplace));
+      providers.push({
+        provide: ListingCreateCoordinator,
+        useFactory: () =>
+          new ListingCreateCoordinator(settings.databaseUrl, marketplace),
       });
     }
     if (env.THB_MINT_ENABLED === 'true') {

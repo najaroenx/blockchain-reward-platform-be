@@ -1,6 +1,5 @@
-import { KMSClient, SignCommand } from '@aws-sdk/client-kms';
+import { KMSClient } from '@aws-sdk/client-kms';
 import {
-  computeAddress,
   FetchRequest,
   getAddress,
   getBytes,
@@ -9,12 +8,14 @@ import {
   JsonRpcProvider,
   keccak256,
   Signature,
-  SigningKey,
-  toBeHex,
   Transaction,
   Wallet,
 } from 'ethers';
 import { z } from 'zod';
+import {
+  KmsSignerAddressMismatch,
+  signDigestWithKms,
+} from './kms-digest-signer';
 const settingsSchema = z.object({
   RPC_URL: z.url({ protocol: /^https?$/ }),
   CHAIN_ID: z.coerce.number().int().positive(),
@@ -27,8 +28,6 @@ const settingsSchema = z.object({
   KMS_REGION: z.string().min(1).optional(),
 });
 const rpcTimeoutMs = 7_000;
-const curveOrder =
-  0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
 export class EvmOwnerChain {
   private constructor(
@@ -232,59 +231,23 @@ export class EvmOwnerChain {
     digest: string,
     keyRef: string,
   ): Promise<Signature> {
-    const result = await this.kms.send(
-      new SignCommand({
-        KeyId: keyRef,
-        Message: getBytes(digest),
-        MessageType: 'DIGEST',
-        SigningAlgorithm: 'ECDSA_SHA_256',
-      }),
-      { abortSignal: AbortSignal.timeout(rpcTimeoutMs) },
-    );
-    if (!result.Signature)
-      throw new Error('KMS returned no Contract signature.');
-    const { r, s } = readDerSignature(result.Signature);
-    const lowS = s > curveOrder / 2n ? curveOrder - s : s;
-    for (const yParity of [0, 1] as const) {
-      const signature = Signature.from({
-        r: toBeHex(r, 32),
-        s: toBeHex(lowS, 32),
-        yParity,
-      });
-      const recovered = SigningKey.recoverPublicKey(digest, signature);
-      if (computeAddress(recovered) === this.ownerAddress) return signature;
+    if (!this.kms)
+      throw new Error('Configure KMS_REGION for the Contract Worker.');
+    try {
+      return await signDigestWithKms(
+        this.kms,
+        digest,
+        keyRef,
+        this.ownerAddress,
+        rpcTimeoutMs,
+      );
+    } catch (error: unknown) {
+      if (error instanceof KmsSignerAddressMismatch) {
+        throw new ContractOwnerMismatch();
+      }
+      throw error;
     }
-    throw new ContractOwnerMismatch();
   }
-}
-
-function readDerSignature(bytes: Uint8Array) {
-  function readInteger(offset: number) {
-    const length = bytes[offset + 1];
-    const start = offset + 2;
-    const end = start + length;
-    if (
-      bytes[offset] !== 2 ||
-      length < 1 ||
-      length > 33 ||
-      end > bytes.length
-    ) {
-      throw new Error('Invalid KMS ECDSA integer.');
-    }
-    const value = BigInt(hexlify(bytes.subarray(start, end)));
-    if ((bytes[start] & 0x80) !== 0 || value === 0n || value >= curveOrder) {
-      throw new Error('Invalid KMS ECDSA coordinate.');
-    }
-    return { value, end };
-  }
-  if (bytes.length < 8 || bytes[0] !== 0x30 || bytes[1] !== bytes.length - 2) {
-    throw new Error('Invalid KMS ECDSA signature.');
-  }
-  const r = readInteger(2);
-  const s = readInteger(r.end);
-  if (s.end !== bytes.length)
-    throw new Error('Invalid KMS ECDSA signature length.');
-  return { r: r.value, s: s.value };
 }
 
 class ContractOwnerMismatch extends Error {
