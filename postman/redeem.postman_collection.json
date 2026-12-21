@@ -1,0 +1,207 @@
+{
+  "info": {
+    "name": "BE-0608 Redeem admission",
+    "description": "Run against a test API with redemption enabled and a fixture coupon type in its configured deployment. Set baseUrl, redeemTypeId and a fresh redeemToken from a user with a live wallet.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000"
+    },
+    {
+      "key": "redeemTypeId",
+      "value": "1"
+    },
+    {
+      "key": "redeemToken",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Queue one redeem",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{redeemToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{redeemKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/coupons/redeem",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"typeId\":\"{{redeemTypeId}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set('redeemKey', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Queues exactly one redeem with an operation ID', () => {",
+              "  pm.response.to.have.status(202);",
+              "  const body = pm.response.json();",
+              "  pm.expect(Object.keys(body).sort()).to.deep.equal(['amount', 'operationId', 'status', 'typeId']);",
+              "  pm.expect(body.status).to.equal('PENDING');",
+              "  pm.expect(body.amount).to.equal('1');",
+              "  pm.expect(body.typeId).to.equal(pm.variables.get('redeemTypeId'));",
+              "  pm.expect(body.operationId).to.be.a('string').and.not.empty;",
+              "  pm.variables.set('redeemAccepted', JSON.stringify(body));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Replay on the prefixed route",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{redeemToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{redeemKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/coupons/redeem",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"typeId\":\"{{redeemTypeId}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns the original acknowledgement', () => {",
+              "  pm.response.to.have.status(202);",
+              "  pm.expect(pm.response.json()).to.deep.equal(JSON.parse(pm.variables.get('redeemAccepted')));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject a caller-provided wallet",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{redeemToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{redeemKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/coupons/redeem",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"typeId\":\"{{redeemTypeId}}\",\"walletAddress\":\"0x1111111111111111111111111111111111111111\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects an explicit wallet address', () => {",
+              "  pm.response.to.have.status(400);",
+              "  pm.expect(pm.response.json().error.code).to.equal('VALIDATION_FAILED');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Require a token",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{redeemKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/coupons/redeem",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"typeId\":\"{{redeemTypeId}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Requires authentication', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

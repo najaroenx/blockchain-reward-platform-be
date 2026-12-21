@@ -1,5 +1,10 @@
 import { Subject } from '../../domain/subject';
 
+export interface TokenBinding {
+  readonly issuer: string;
+  readonly audience: string;
+}
+
 export function base64url(input: string | Buffer): string {
   return Buffer.from(input).toString('base64url');
 }
@@ -18,6 +23,7 @@ export async function signToken(
   sessionId: string,
   expiresInSeconds: number,
   signRaw: (signingInput: Buffer) => Promise<Buffer>,
+  binding?: TokenBinding,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: 'ES256', typ: 'JWT' };
@@ -30,6 +36,10 @@ export async function signToken(
   };
   if (subject.merchantId) {
     payload.merchantId = subject.merchantId;
+  }
+  if (binding) {
+    payload.iss = binding.issuer;
+    payload.aud = binding.audience;
   }
   const signingInput = `${base64url(JSON.stringify(header))}.${base64url(
     JSON.stringify(payload),

@@ -62,6 +62,7 @@ export const ApiEnvSchema = z
       .default(60),
     HOST: z.string().default('127.0.0.1'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    OPERATIONS_READ_ENABLED: z.enum(['true', 'false']).default('true'),
     TRUSTED_PROXY_ADDRESSES: z
       .string()
       .trim()
@@ -96,8 +97,52 @@ export const ApiEnvSchema = z
     AUTH_SIGNING_KEY_ID: z.string().optional(),
     AUTH_SIGNING_KMS_REGION: z.string().optional(),
     AUTH_SIGNING_PRIVATE_KEY_PEM: z.string().optional(),
+    AUTH_JWT_ISSUER: z.string().trim().min(1).optional(),
+    AUTH_JWT_AUDIENCE: z.string().trim().min(1).optional(),
+    COUPON_REDEEM_ENABLED: z.enum(['true', 'false']).default('false'),
+    COUPON_REDEEM_RATE_LIMIT: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(2_147_483_647)
+      .default(20),
+    COUPON_REDEEM_RATE_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(2_147_483_647)
+      .default(60),
+    COUPON_REDEEM_CHAIN_ID: z
+      .string()
+      .regex(/^[1-9][0-9]{0,77}$/)
+      .pipe(z.string().refine((value) => BigInt(value) < 1n << 256n))
+      .optional(),
+    COUPON_REDEEM_CONTRACT_ADDRESS: z
+      .string()
+      .regex(/^0x[0-9a-fA-F]{40}$/)
+      .refine((value) => value !== '0x' + '0'.repeat(40))
+      .optional(),
   })
   .superRefine((value, ctx) => {
+    if (Boolean(value.AUTH_JWT_ISSUER) !== Boolean(value.AUTH_JWT_AUDIENCE)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'AUTH_JWT_ISSUER and AUTH_JWT_AUDIENCE must be set together',
+      });
+    }
+    if (
+      value.COUPON_REDEEM_ENABLED === 'true' &&
+      (!value.COUPON_REDEEM_CHAIN_ID ||
+        !value.COUPON_REDEEM_CONTRACT_ADDRESS ||
+        !value.AUTH_JWT_ISSUER ||
+        !value.AUTH_JWT_AUDIENCE)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'Coupon redemption requires its chain ID, contract address, JWT issuer and JWT audience',
+      });
+    }
     for (const key of FORBIDDEN_FOR_API) {
       if (process.env[key] !== undefined) {
         ctx.addIssue({

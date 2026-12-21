@@ -1,0 +1,187 @@
+{
+  "info": {
+    "name": "BE-0902 Operation history",
+    "description": "Use a seeded NestJS test API. Set accessToken for the owner, operationId to a recent owned operation, and foreignOperationId to an operation owned by another account.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "operationId",
+      "value": ""
+    },
+    {
+      "key": "foreignOperationId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Read operation with complete history",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/operations/{{operationId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const op = pm.response.json();",
+              "pm.test('History starts at 1 and ends at the current status', () => {",
+              "  pm.expect(op.operationId).to.eql(pm.variables.get('operationId'));",
+              "  pm.expect(op.events[0].fromStatus).to.eql(null);",
+              "  pm.expect(op.events.map(event => event.seq)).to.eql(op.events.map((_, index) => index + 1));",
+              "  const latest = op.events[op.events.length - 1];",
+              "  pm.expect(op.eventSeq).to.eql(latest.seq);",
+              "  pm.expect(op.status).to.eql(latest.toStatus);",
+              "});",
+              "pm.test('ETag is present', () => pm.expect(pm.response.headers.get('ETag')).to.be.a('string').and.not.empty);",
+              "pm.collectionVariables.set('operationETag', pm.response.headers.get('ETag'));",
+              "pm.collectionVariables.set('operationStatus', op.status);",
+              "pm.collectionVariables.set('operationKind', op.kind);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Poll with an unchanged ETag",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "If-None-Match",
+            "value": "{{operationETag}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/operations/{{operationId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 304', () => pm.response.to.have.status(304));",
+              "pm.test('Empty 304 body', () => pm.expect(pm.response.text()).to.eql(''));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List owned operations",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/operations?status={{operationStatus}}&kind={{operationKind}}&limit=100"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Page contains the owned operation', () => pm.expect(pm.response.json().items.map(op => op.operationId)).to.include(pm.variables.get('operationId')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Hide foreign operations",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/operations/{{foreignOperationId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+              "pm.test('Generic 404', () => pm.expect(pm.response.json().error.code).to.eql('OPERATION_NOT_FOUND'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Require access token",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/v1/operations"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject a malformed cursor",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/operations?cursor=%21%21"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+              "pm.test('Explicit cursor error', () => pm.expect(pm.response.json().error.code).to.eql('INVALID_CURSOR'));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

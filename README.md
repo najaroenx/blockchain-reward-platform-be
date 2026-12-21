@@ -200,11 +200,45 @@ Resolve point types awaiting business configuration before reverting migration
 
 ## สร้างสกุลแต้ม
 
-`POST /v1/point-types` รับ `name`, `symbol` และ `decimals: 18` โดยต้องใช้ access token ของผู้ดูแลร้านและ header `Idempotency-Key` เมื่อรับคำขอแล้ว API คืน `202 Accepted` พร้อม `operationId` และสถานะ `REQUESTED`
+`POST /api/v1/point-types` รับ `name`, `symbol` และ `decimals: 18` โดยต้องใช้ access token ของผู้ดูแลร้านและ header `Idempotency-Key` เมื่อรับคำขอแล้ว API คืน `202 Accepted` พร้อม `operationId` และสถานะ `REQUESTED`
 
 `POINT_TYPE_ADMISSION_ENABLED` มีค่าเริ่มต้นเป็น `false` ก่อนเปิดใช้นอกชุดทดสอบ ให้รัน migration และตรวจว่า Worker รองรับ `POINT_TYPE_CREATE` กับ Factory ที่ตรวจสอบ deployment แล้ว งานส่งธุรกรรมและยืนยันผลอยู่ใน [BE-0503](https://github.com/najaroenx/blockchain-reward-platform/issues/198)
 
 ทดสอบด้วย [Postman collection](postman/point-types.postman_collection.json) บนฐานทดสอบ ตั้ง `baseUrl` และใส่ `accessToken` จาก Login ในตัวแปร `pointTypeToken`
+
+## วันหมดอายุในหน้าตลาด
+
+Catalog คำนวณ `active` จากสถานะ listing และ `coupon_expires_at` ตอนอ่าน
+รายการแสดงถึงสิ้นวินาทีหมดอายุ และจะออกจากหน้าตลาดทันทีที่เลยวินาทีนั้น
+
+บนฐานใหม่ให้เปิด Marketplace projection โดยตั้ง `INDEXER_CONTRACT_ABI` เป็น
+`Marketplace` หรือ `MarketplaceUpgradeable` และใช้ address ของ Marketplace กับ deployment block
+ที่ตรวจสอบแล้ว สำหรับ UUPS ให้ใช้ address ของ proxy ตั้ง `INDEXER_MARKETPLACE_COUPON_ADDRESS`
+เป็น Coupon ที่ Marketplace คืนจาก `couponContract()` แล้วเริ่ม Indexer
+Reader ใช้ cursor เดียวและติดตาม contract เดียวต่อฐานข้อมูล ให้ใช้ฐานทดสอบแยกสำหรับ Marketplace
+
+Indexer อ่าน listing และ `Coupon.getCouponData(typeId).expireDate` จากบล็อกเดียวกันหลังผ่าน
+finality และบันทึกพร้อม checkpoint ค่าเริ่มต้นของ finality ในฐานใหม่คือ 12 บล็อก
+RPC ต้องรองรับ `eth_call` แบบระบุ canonical block hash และอ่าน state ที่บล็อกนั้นได้
+หากอ่าน contract ไม่สำเร็จ Indexer จะลองใหม่จาก checkpoint เดิม หาก reorg ข้าม checkpoint
+ที่เผยแพร่แล้ว Indexer จะเข้าสู่ `MANUAL_REVIEW`
+
+### ทดสอบ Marketplace บน local chain
+
+ใช้ [contract revision 1dc42d5](https://github.com/corp-ais/blockchain-coupon-marketplace-loyalty/tree/1dc42d555046830c7320e46052696f62ab380dad)
+รัน `npm ci`, `npm run compile` และ `npx hardhat node --hostname 127.0.0.1` ใน repo ของ contract
+จากนั้นใช้ PostgreSQL ฐานทดสอบใหม่และคีย์ JWT สำหรับ local ตามขั้นตอนติดตั้งด้านบน
+แล้วรันจาก repo ของ backend
+
+```bash
+npm run migration:run
+TEST_MARKETPLACE_RPC_URL=http://127.0.0.1:8545 \
+TEST_MARKETPLACE_ARTIFACTS=../blockchain-coupon-marketplace-loyalty/artifacts \
+npm run test:e2e:api -- --runInBand marketplace-catalog-chain.e2e-spec.ts
+```
+
+ชุดทดสอบ deploy contract, ลงขายคูปอง, mine บล็อกให้ผ่าน finality
+และตรวจทั้งค่าใน DB กับผลที่ API คืนในวินาทีหมดอายุและวินาทีถัดไป
 
 ## Worker และ PostgreSQL
 
@@ -246,6 +280,7 @@ TEST_POSTGRES_URL='postgresql://USER:PASSWORD@localhost:5432/TEST_DB' npm run te
 | `RPC_URL`, `CHAIN_ID` | RPC และ chain ID ของ deployment |
 | `INDEXER_CONTRACT_ADDRESS` | address ของ contract ที่จะอ่าน log |
 | `INDEXER_CONTRACT_ABI` | ABI ของ deployment ใช้ `Coupon`, `Marketplace`, `MarketplaceUpgradeable`, `THB` หรือ `Vault` |
+| `INDEXER_MARKETPLACE_COUPON_ADDRESS` | เปิด Marketplace projection ด้วย address ของ Coupon ที่ Marketplace ผูกไว้ |
 | `INDEXER_START_BLOCK`, `INDEXER_START_BLOCK_HASH` | block เริ่มอ่านและ canonical hash จาก deployment record |
 | `INDEXER_BATCH_SIZE` | จำนวนบล็อกต่อ transaction ค่าเริ่มต้น 5 |
 | `INDEXER_LEASE_SECONDS` | อายุ lease ค่าเริ่มต้น 30 วินาที |

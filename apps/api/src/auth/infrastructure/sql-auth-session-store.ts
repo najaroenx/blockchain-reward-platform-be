@@ -8,7 +8,8 @@ import {
   CreateSessionInput,
   RotateSessionInput,
 } from '../application/ports/auth-session-store.port';
-import { recordId, sha256Hex } from './hash.util';
+import { ActorKind } from '../../common/domain/enums';
+import { HashPrefix, recordId, sha256Hex } from '../../common/hash.util';
 import { toStoredSession } from './mappers/stored-session.mapper';
 
 // Revoke reasons that end a session map 1:1 to an audit-event kind. ROTATED has no event of its
@@ -35,7 +36,7 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
   ): Promise<void> {
     await manager.withRepository(this.sessions).insert({
       id: input.sessionId,
-      subjectKind: 'MERCHANT_ADMIN',
+      subjectKind: ActorKind.MERCHANT_ADMIN,
       merchantAdminId: input.adminId,
       customerId: null,
       familyId: input.familyId,
@@ -188,7 +189,7 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
     events = this.events,
   ): Promise<void> {
     await events.insert({
-      id: recordId('aev'),
+      id: recordId(HashPrefix.AUTH_EVENT),
       subjectKind,
       subjectId,
       kind,

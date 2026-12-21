@@ -28,6 +28,7 @@ interface SigningAdapters {
  * via GetPublicKey rather than calling KMS on every request.
  */
 async function buildAdapters(config: ConfigService): Promise<SigningAdapters> {
+  const binding = config.authTokenBinding;
   if (config.environment === 'production') {
     const keyId = config.authSigningKeyId;
     const region = config.authSigningKmsRegion;
@@ -51,8 +52,8 @@ async function buildAdapters(config: ConfigService): Promise<SigningAdapters> {
       type: 'spki',
     });
     return {
-      signer: new KmsTokenSigner(client, keyId),
-      verifier: new Es256TokenVerifier(publicKey),
+      signer: new KmsTokenSigner(client, keyId, binding),
+      verifier: new Es256TokenVerifier(publicKey, binding),
     };
   }
 
@@ -63,8 +64,8 @@ async function buildAdapters(config: ConfigService): Promise<SigningAdapters> {
   const privateKey = createPrivateKey(pem);
   const publicKey = createPublicKey(privateKey);
   return {
-    signer: new LocalPemTokenSigner(privateKey),
-    verifier: new Es256TokenVerifier(publicKey),
+    signer: new LocalPemTokenSigner(privateKey, binding),
+    verifier: new Es256TokenVerifier(publicKey, binding),
   };
 }
 

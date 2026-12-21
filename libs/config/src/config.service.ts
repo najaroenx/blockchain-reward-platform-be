@@ -47,6 +47,10 @@ export class ConfigService {
     return this.env.PORT;
   }
 
+  get operationsReadEnabled(): boolean {
+    return this.env.OPERATIONS_READ_ENABLED === 'true';
+  }
+
   get trustedProxyAddresses(): string[] {
     return this.env.TRUSTED_PROXY_ADDRESSES;
   }
@@ -81,5 +85,28 @@ export class ConfigService {
 
   get authSigningPrivateKeyPem(): string | undefined {
     return this.env.AUTH_SIGNING_PRIVATE_KEY_PEM;
+  }
+
+  get authTokenBinding() {
+    const issuer = this.env.AUTH_JWT_ISSUER;
+    const audience = this.env.AUTH_JWT_AUDIENCE;
+    return issuer && audience ? { issuer, audience } : undefined;
+  }
+
+  get couponRedeemDeployment() {
+    const chainId = this.env.COUPON_REDEEM_CHAIN_ID;
+    const couponContractAddress = this.env.COUPON_REDEEM_CONTRACT_ADDRESS;
+    return this.env.COUPON_REDEEM_ENABLED === 'true' &&
+      chainId &&
+      couponContractAddress
+      ? { chainId, couponContractAddress: couponContractAddress.toLowerCase() }
+      : null;
+  }
+
+  get couponRedeemRateLimit() {
+    return {
+      limit: this.env.COUPON_REDEEM_RATE_LIMIT,
+      windowSeconds: this.env.COUPON_REDEEM_RATE_WINDOW_SECONDS,
+    };
   }
 }

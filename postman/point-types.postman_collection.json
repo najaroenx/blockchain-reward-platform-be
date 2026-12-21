@@ -33,7 +33,7 @@
             "value": "{{admissionKey}}"
           }
         ],
-        "url": "{{baseUrl}}/v1/point-types",
+        "url": "{{baseUrl}}/api/v1/point-types",
         "body": {
           "mode": "raw",
           "raw": "{\"name\": \"{{pointTypeName}}\", \"symbol\": \"{{pointTypeSymbol}}\", \"decimals\": 18}",
@@ -100,7 +100,7 @@
             "value": "{{admissionKey}}"
           }
         ],
-        "url": "{{baseUrl}}/v1/point-types",
+        "url": "{{baseUrl}}/api/v1/point-types",
         "body": {
           "mode": "raw",
           "raw": "{\"name\": \"{{pointTypeName}}\", \"symbol\": \"{{pointTypeSymbol}}\", \"decimals\": 18}",
@@ -145,7 +145,7 @@
             "value": "{{admissionKey}}"
           }
         ],
-        "url": "{{baseUrl}}/v1/point-types",
+        "url": "{{baseUrl}}/api/v1/point-types",
         "body": {
           "mode": "raw",
           "raw": "{\"name\": \"{{pointTypeName}}\", \"symbol\": \"{{otherPointTypeSymbol}}\", \"decimals\": 18}",
@@ -187,7 +187,7 @@
             "value": "{{conflictKey}}"
           }
         ],
-        "url": "{{baseUrl}}/v1/point-types",
+        "url": "{{baseUrl}}/api/v1/point-types",
         "body": {
           "mode": "raw",
           "raw": "{\"name\": \" {{pointTypeName}} \", \"symbol\": \"{{otherPointTypeSymbol}}\", \"decimals\": 18}",
@@ -229,7 +229,7 @@
             "value": "{{conflictKey}}"
           }
         ],
-        "url": "{{baseUrl}}/v1/point-types",
+        "url": "{{baseUrl}}/api/v1/point-types",
         "body": {
           "mode": "raw",
           "raw": "{\"name\": \"Other {{pointTypeName}}\", \"symbol\": \"{{pointTypeSymbol}}\", \"decimals\": 18}",
@@ -271,7 +271,7 @@
             "value": "{{conflictKey}}"
           }
         ],
-        "url": "{{baseUrl}}/v1/point-types",
+        "url": "{{baseUrl}}/api/v1/point-types",
         "body": {
           "mode": "raw",
           "raw": "{\"name\": \"{{pointTypeName}}\", \"symbol\": \"{{pointTypeSymbol}}\", \"decimals\": 0}",

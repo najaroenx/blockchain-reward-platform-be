@@ -1,20 +1,22 @@
+import {
+  CouponAbi,
+  MarketplaceAbi,
+  MarketplaceUpgradeableAbi,
+  ThbAbi,
+  VaultAbi,
+} from '@app/contracts';
 import { Indexed, Interface, ParamType } from 'ethers';
-import Coupon = require('../../../../legacy-python/src/marketplace/infrastructure/blockchain/abi/Coupon.json');
-import Marketplace = require('../../../../legacy-python/src/marketplace/infrastructure/blockchain/abi/Marketplace.json');
-import MarketplaceUpgradeable = require('../../../../legacy-python/src/marketplace/infrastructure/blockchain/abi/MarketplaceUpgradeable.json');
-import THB = require('../../../../legacy-python/src/marketplace/infrastructure/blockchain/abi/THB.json');
-import Vault = require('../../../../legacy-python/src/marketplace/infrastructure/blockchain/abi/Vault.json');
 
-const interfaces = {
-  Coupon: new Interface(Coupon),
-  Marketplace: new Interface(Marketplace),
-  MarketplaceUpgradeable: new Interface(MarketplaceUpgradeable),
-  THB: new Interface(THB),
-  Vault: new Interface(Vault),
+export const contractInterfaces = {
+  Coupon: new Interface(CouponAbi),
+  Marketplace: new Interface(MarketplaceAbi),
+  MarketplaceUpgradeable: new Interface(MarketplaceUpgradeableAbi),
+  THB: new Interface(ThbAbi),
+  Vault: new Interface(VaultAbi),
 };
 
-export const contractAbis = Object.keys(interfaces) as ContractAbi[];
-export type ContractAbi = keyof typeof interfaces;
+export const contractAbis = Object.keys(contractInterfaces) as ContractAbi[];
+export type ContractAbi = keyof typeof contractInterfaces;
 
 type EventArg = string | boolean | EventArg[];
 
@@ -41,7 +43,7 @@ export function decodeLog(
   topics: readonly string[],
   data: string,
 ): DecodedLog {
-  const abi = interfaces[contract];
+  const abi = contractInterfaces[contract];
   const event = topics[0] ? abi.getEvent(topics[0]) : null;
   if (!event || event.anonymous)
     return { status: 'UNKNOWN', name: 'UNKNOWN', args: null };

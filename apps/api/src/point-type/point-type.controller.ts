@@ -49,7 +49,7 @@ const requestProperties = {
 
 @ApiTags('Point types')
 @ApiBearerAuth()
-@Controller('v1/point-types')
+@Controller('api/v1/point-types')
 export class PointTypeController {
   constructor(
     private readonly service: PointTypeService,
