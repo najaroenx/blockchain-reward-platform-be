@@ -306,7 +306,30 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
         expect(body).toMatchObject({ mint: null, status: 'CONFIRMED' }),
       );
     await get(foreign).expect(404);
-    await get(accessToken).expect(200);
+    await get(own).expect(({ body }) =>
+      expect(body.verification).toBeUndefined(),
+    );
+    await get(accessToken)
+      .expect(200)
+      .expect(({ body: view }) =>
+        expect(view).toMatchObject({
+          confirmedAt: body.confirmedAt,
+          amountSatang: payload.amountSatang,
+          verification: {
+            operatorId: platformId,
+            merchantId: merchant.merchantId,
+            reference: body.depositId,
+            rejection: null,
+            checkedAt: expect.any(String),
+          },
+        }),
+      );
+    await expect(
+      db.query(
+        "UPDATE deposit_verification SET rejection='oops' WHERE deposit_id=$1",
+        [body.depositId],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
     await request(app.getHttpServer())
       .post('/api/v1/auth/logout')
       .set('Authorization', 'Bearer ' + own)

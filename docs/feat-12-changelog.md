@@ -1,5 +1,36 @@
 # FEAT-12 · ประวัติการเปลี่ยนขอบเขต
 
+## ส่งต่องาน FEAT-12 จาก [PR #42](https://github.com/najaroenx/blockchain-reward-platform-be/pull/42)
+
+แอดมินระบบเลือกร้าน ระบุยอด และยืนยันครั้งเดียว ไม่มีผู้อนุมัติรอบสอง ใช้ตารางนี้เป็นจุดเริ่มต้นเมื่อแก้ flow เติม THB ส่วน checkout และ webhook ในแผนเดิมเป็นประวัติ
+
+| การ์ด | ความรับผิดชอบ | จุดเริ่มอ่านโค้ด |
+|---|---|---|
+| [BE-0802 · #228](https://github.com/najaroenx/blockchain-reward-platform/issues/228) | Auth กลางตรวจ PLATFORM_ADMIN ก่อนสร้างหรือ replay คำสั่ง POST /v1/deposits เก็บผู้ทำรายการ ร้าน ยอด เวลา และเลขอ้างอิง สถานะ CONFIRMED หมายถึงแอดมินยืนยันแล้ว | [API](../apps/api/src/deposits/infrastructure/postgres-deposit.repository.ts) · [ขอบเขตคีย์](../apps/api/src/idempotency/idempotency-scope.ts) · migrations 0031, 0034, 0035 |
+| [BE-0803 · #237](https://github.com/najaroenx/blockchain-reward-platform/issues/237) | ตรวจใบยืนยันเมื่อ commit เก็บผลแยกจากอายุคีย์ พักรายการผิดปกติและประวัติ PSP หรือ mock ตรวจหารายการตกค้างเมื่อ Worker เริ่มใหม่ | [Migration 0036](../libs/database/src/migrations/1732600000036-DepositVerification.ts) · [ตัวสร้างคิวเพียงจุดเดียว](../apps/worker/src/thb-mint/deposit-reconciler.ts) |
+| [BE-0804 · #247](https://github.com/najaroenx/blockchain-reward-platform/issues/247) | จอง thb_mint พร้อม operation, step และ outbox ตรวจ wallet LIVE ของร้าน บันทึกธุรกรรมที่เซ็นแล้วก่อนส่ง รอ finality จึงลงบัญชีร้านกับ ISSUANCE และเปลี่ยนเป็น MINTED | [Migration 0037](../libs/database/src/migrations/1732600000037-ManualMintReservation.ts) · [Worker](../apps/worker/src/thb-mint/prepare-thb-mint.ts) · [Indexer](../apps/indexer/src/projector/thb-mint.ts) |
+
+### ก่อนทำงานต่อ
+
+- หากยอดยังไม่เข้า ให้เริ่มจาก depositId ตรวจ verification.rejection แล้วตาม operation และ tx_hash ด้วย [คู่มือตรวจคิว](thb-deposits.md#verification-and-recovery) หากสถานะเป็น CHAIN_REVERTED ให้เก็บหลักฐานและการจองเดิมไว้ตรวจสอบ การตีกลับหลัง mint อยู่ใน BE-0805
+- [PR #45](https://github.com/najaroenx/blockchain-reward-platform-be/pull/45) เป็นฐานของ Worker รุ่นก่อน โค้ดที่ปรับแล้วอยู่ใน #42 ระวังการนำเงื่อนไข psp_webhook หรือ isMinter() จากรุ่นนั้นกลับมา
+- [วิธีเปิด Sandbox และทดสอบ](thb-deposits.md#sandbox-minting) ใช้ migrations ถึง 0037 และส่งค่าเปิดใช้งานให้ Worker กับ Indexer แยกกัน การทดสอบใช้ binary ของ branch นี้บน image ชั่วคราว ต้องรวม binary, migrations และค่าเริ่มระบบใน image รอบถัดไปก่อนใช้งาน
+- [ขอบเขตและผลตรวจรับราย Sprint](feat-12-todo.md) · [SQL acceptance](../apps/api/test/sql/feat12_acceptance.sql) · [ทดสอบตั้งแต่ login ถึง ledger](../apps/worker/test/thb-mint-chain.e2e-spec.ts)
+
+## ประวัติการเปลี่ยนแปลง
+
+## 21 ธ.ค. 2026 · BE-0804 ออก THB ตามคำยืนยันของแอดมิน
+
+ทดสอบบน Besu chain 235 ของ Sandbox `95562169760e` แล้ว สัญญาตรงกับ `a07b11b` ใช้ owner เป็นผู้เซ็นและส่ง Transfer จาก address ศูนย์ แยก ABI สำหรับ Sandbox ออกจากชุด `1dc42d5` ที่ใช้ MINTER_ROLE
+
+Migration 0037 ป้องกันการจองที่ไม่มีหลักฐานและการเปลี่ยนเป็น MINTED ก่อนมีผลบน chain รองรับงานที่เข้าคิวจาก BE-0803 แต่ยังไม่ได้เซ็น Worker และ Indexer ใช้ [การตั้งค่าแยกกัน](thb-deposits.md#sandbox-minting) และปิดการออก THB ไว้โดยค่าเริ่มต้น
+
+## 21 ธ.ค. 2026 · BE-0803 ตรวจหลักฐานและกู้คิว
+
+Migration 0036 ตรวจใบยืนยันของ #228 กับรายการฝาก เก็บผลใน `deposit_verification` และแสดงหลักฐานผ่าน GET เฉพาะแอดมินระบบ หากไม่พบใบยืนยันเดิม ระบบพักรายการไว้แม้สถานะยังเป็น CONFIRMED รายการ PSP และ mock เดิมอ่านย้อนหลังได้
+
+Worker สร้าง operation, step และ outbox ในธุรกรรมเดียว ดู [วิธีตรวจคิว](thb-deposits.md#verification-and-recovery) งาน #247 ต้องใช้คิวนี้และตรวจผลก่อนจอง mint การเซ็น ส่งธุรกรรม และบันทึกยอดยังไม่เปิดใช้
+
 ## 21 ธ.ค. 2026 · ให้แอดมินเติม THB ให้ร้านค้า
 
 **สถานะ** ปรับ GitHub ทั้งสามใบแล้ว เก็บข้อความเดิมไว้ในส่วนประวัติ พัฒนา API และ migration 0035 สำหรับ Sprint 5 ในเครื่องแล้ว Worker ยังเป็นงานของ Sprint 7

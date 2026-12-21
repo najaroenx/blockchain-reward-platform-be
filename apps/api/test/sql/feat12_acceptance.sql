@@ -2,7 +2,7 @@
 -- FEAT-12 · THB Deposit & Mint · acceptance สำหรับ blockchain-reward-platform-be
 --
 -- ต้นฉบับ : blockchain-reward-platform/reference/feat-12/tests/acceptance.sql (34 ข้อ)
--- schema  : migrations 0002 → 0015_feat12_deposit_mint
+-- schema  : migrations 0002 → 0037
 --
 -- รัน (Postgres ใน docker):
 --   docker exec -i blockchain-reward-platform-be-postgres-1 \
@@ -622,6 +622,32 @@ BEGIN
 END $$;
 
 -- =====================================================================
+-- Manual deposits use the admin acknowledgement even when no PSP is configured.
+SET CONSTRAINTS trg_check_confirmation DEFERRED;
+INSERT INTO merchant(id,name,status,activated_at) VALUES ('mch_acc','THB acceptance','ACTIVE',now());
+INSERT INTO platform_admin(id,username,password_hash) VALUES ('plat_acc','acc_thb','$argon2id$fixture');
+INSERT INTO thb_deposit(id,holder_kind,holder_id,provider,provider_ref,amount_satang,amount_base,status,confirmed_by,confirmed_at)
+SELECT id,'MERCHANT','mch_acc','manual',id,10050,pg_temp.base(10050),'CONFIRMED','plat_acc','2026-12-21T00:00:00Z'
+FROM (VALUES ('dep_acc_ok'),('dep_acc_missing')) d(id);
+INSERT INTO idempotency_key(id,scope,key,fingerprint,expires_at,deposit_id,response_status,response_body)
+VALUES ('ik_acc','platform:plat_acc:POST:/v1/deposits','acc_manual',
+  '0x'||encode(sha256('{"amountSatang":"10050","merchantId":"mch_acc"}'),'hex'),now()+interval '72 hours','dep_acc_ok',201,
+  '{"depositId":"dep_acc_ok","merchantId":"mch_acc","amountSatang":"10050","amountBase":"100500000000000000000","confirmedAt":"2026-12-21T00:00:00.000Z","status":"CONFIRMED"}');
+SET CONSTRAINTS trg_check_confirmation IMMEDIATE;
+INSERT INTO operation(id,actor_scope,kind,subject_id,payload)
+SELECT 'op_'||id,'system:deposits','THB_MINT',id,json_build_object('depositId',id)
+FROM thb_deposit WHERE id IN ('dep_acc_ok','dep_acc_missing');
+SELECT pg_temp.rec_checks('T34','manual · จองได้เมื่อหลักฐานครบ',
+  pg_temp.try_ok($q$INSERT INTO thb_mint(deposit_id,operation_id,amount_base,to_account,to_account_id)
+    VALUES ('dep_acc_ok','op_dep_acc_ok',pg_temp.base(10050),'MERCHANT_THB','MERCHANT_THB:mch_acc')$q$));
+SELECT pg_temp.rec_checks('T35','manual · ขาดหลักฐานจองไม่ได้',
+  pg_temp.try_reject($q$INSERT INTO thb_mint(deposit_id,operation_id,amount_base,to_account,to_account_id)
+    VALUES ('dep_acc_missing','op_dep_acc_missing',pg_temp.base(10050),'MERCHANT_THB','MERCHANT_THB:mch_acc')$q$,
+    '23514','thb_mint',NULL,ARRAY['trg_manual_mint_reservation']));
+SELECT pg_temp.rec_checks('T36','manual · จองแล้วแต่ยังไม่มีผลบน chain ห้ามขึ้น MINTED',
+  pg_temp.try_reject($q$UPDATE thb_deposit SET status='MINTED' WHERE id='dep_acc_ok'$q$,
+    '23514','thb_deposit',NULL,ARRAY['trg_manual_mint_settlement']));
+
 -- T33 · ปิดท้าย · ตรวจตอน commit ทั้งหมดผ่าน · ledger รวม 0 · ทุกยอดตรงกับ ledger (ทั้งฐาน)
 -- =====================================================================
 DO $$

@@ -1,35 +1,66 @@
 import 'dotenv/config';
+import { Provider } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { CouponTypeBroadcaster } from './coupon-types/infrastructure/coupon-type-broadcaster';
-import { EvmCouponTypeChain } from './coupon-types/infrastructure/evm-coupon-type-chain';
+import { connectCouponTypeChain } from './coupon-types/infrastructure/evm-coupon-type-chain';
 import {
   couponTypeCreateKind,
   prepareCouponType,
 } from './coupon-types/infrastructure/prepare-coupon-type.handler';
+import { SignedStepBroadcaster } from './infrastructure/signed-step-broadcaster';
+import { OperationHandler } from './runtime/outbox';
 import { WorkerSettings } from './runtime/settings';
+import { connectThbChain } from './thb-mint/thb-chain';
+import {
+  prepareThbMint,
+  verifySignedMint,
+  thbMintKind,
+  thbMintStep,
+} from './thb-mint/prepare-thb-mint';
+import { DepositReconciler } from './thb-mint/deposit-reconciler';
 import { WorkerModule } from './worker.module';
 
 async function bootstrap() {
   const env = process.env;
   const settings = WorkerSettings.fromEnvironment(env);
-  const chain = await EvmCouponTypeChain.connect(env);
+  const handlers = new Map<string, OperationHandler>();
+  const providers: Provider[] = [DepositReconciler];
+  const chains: { close(): void }[] = [];
   try {
-    const handlers = new Map([
-      [couponTypeCreateKind, prepareCouponType(chain)],
-    ]);
+    if (env.COUPON_CONTRACT_ADDRESS || env.THB_MINT_ENABLED !== 'true') {
+      const coupon = await connectCouponTypeChain(env);
+      chains.push(coupon);
+      handlers.set(couponTypeCreateKind, prepareCouponType(coupon));
+      providers.push({
+        provide: CouponTypeBroadcaster,
+        useFactory: () =>
+          new CouponTypeBroadcaster(settings.databaseUrl, coupon),
+      });
+    }
+    if (env.THB_MINT_ENABLED === 'true') {
+      const thb = await connectThbChain(env);
+      chains.push(thb);
+      handlers.set(thbMintKind, prepareThbMint(thb));
+      providers.push({
+        provide: SignedStepBroadcaster,
+        useFactory: () =>
+          new SignedStepBroadcaster(settings.databaseUrl, thb, {
+            kind: thbMintKind,
+            stepName: thbMintStep,
+            signerAddress: thb.ownerAddress,
+            logPrefix: 'thb_mint',
+            verify: verifySignedMint,
+            recoverOrphaned: true,
+          }),
+      });
+    }
     const app = await NestFactory.createApplicationContext(
-      WorkerModule.register(handlers, env, [
-        {
-          provide: CouponTypeBroadcaster,
-          useFactory: () =>
-            new CouponTypeBroadcaster(settings.databaseUrl, chain),
-        },
-      ]),
+      WorkerModule.register(handlers, env, providers),
       { abortOnError: false },
     );
     app.enableShutdownHooks();
   } catch (error: unknown) {
-    chain.close();
+    for (const chain of chains) chain.close();
     throw error;
   }
 }

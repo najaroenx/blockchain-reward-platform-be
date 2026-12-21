@@ -29,7 +29,35 @@ export class ReversalViewDto {
   createdAt: string;
 }
 
+export class DepositVerificationDto {
+  @ApiProperty({ type: String, nullable: true })
+  operatorId: string | null;
+
+  @ApiProperty()
+  merchantId: string;
+
+  @ApiProperty()
+  reference: string;
+
+  @ApiProperty({ format: 'date-time' })
+  checkedAt: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Null when verified',
+  })
+  rejection: string | null;
+}
+
 export class DepositViewResponseDto {
+  @ApiProperty({
+    type: DepositVerificationDto,
+    required: false,
+    description: 'Platform administrators only',
+  })
+  verification?: DepositVerificationDto;
+
   @ApiProperty()
   depositId: string;
 

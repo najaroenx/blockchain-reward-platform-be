@@ -20,6 +20,11 @@ import { depositStatuses, satangToBase } from '../domain/deposit';
 
 const depositRowSchema = z.object({
   id: z.string(),
+  holder_id: z.string(),
+  confirmed_by: z.string().nullable(),
+  provider_ref: z.string(),
+  checked_at: z.date().nullable(),
+  rejection: z.string().nullable(),
   amount_satang: z.string(),
   amount_base: z.string(),
   status: z.enum(depositStatuses),
@@ -132,7 +137,7 @@ export class PostgresDepositRepository extends DepositRepository {
       this.dataSource.transaction(async (db) => {
         const scope = await this.sessions.merchantScope(db, identity);
         const rows = await db.query<unknown[]>(
-          `SELECT d.id, d.amount_satang, d.amount_base,
+          `SELECT d.id,d.holder_id,d.confirmed_by,d.provider_ref,v.checked_at,v.rejection, d.amount_satang, d.amount_base,
                 CASE WHEN d.status = 'PENDING_PAYMENT' AND d.expires_at <= statement_timestamp()
                   THEN 'EXPIRED' ELSE d.status END AS status,
                 d.created_at, d.confirmed_at, d.minted_at,
@@ -141,6 +146,7 @@ export class PostgresDepositRepository extends DepositRepository {
                 r.amount_base AS reversal_amount, r.outcome AS reversal_outcome,
                 r.note AS reversal_note, r.created_at AS reversal_created_at
            FROM thb_deposit d
+           LEFT JOIN deposit_verification v ON v.deposit_id=d.id
            LEFT JOIN thb_mint m ON m.deposit_id = d.id
            LEFT JOIN deposit_reversal r ON r.deposit_id = d.id
           WHERE d.id = $1 AND d.holder_kind = 'MERCHANT' AND ($2::boolean OR d.holder_id = $3)`,
@@ -154,6 +160,17 @@ export class PostgresDepositRepository extends DepositRepository {
         const row = depositRowSchema.parse(rows[0]);
         return {
           depositId: row.id,
+          ...(scope.allMerchants && row.checked_at
+            ? {
+                verification: {
+                  operatorId: row.confirmed_by,
+                  merchantId: row.holder_id,
+                  reference: row.provider_ref,
+                  checkedAt: row.checked_at.toISOString(),
+                  rejection: row.rejection,
+                },
+              }
+            : {}),
           amountSatang: row.amount_satang,
           amountBase: row.amount_base,
           status: row.status,

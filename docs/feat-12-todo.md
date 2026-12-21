@@ -8,7 +8,8 @@
 
 - [การล็อกอินและการเติมโดยแอดมิน](thb-deposits.md) ใช้ PLATFORM_ADMIN กับ session ของระบบเดิม เก็บเฉพาะรหัสผ่านแบบแฮชในฐานข้อมูล
 - [Migration 0035](../libs/database/src/migrations/1732600000035-ManualDeposits.ts) บังคับหลักฐานแอดมินสำหรับรายการ manual เก็บข้อบังคับ webhook สำหรับรายการเดิมแยกกัน
-- [Worker #45](https://github.com/najaroenx/blockchain-reward-platform-be/blob/a6c5d9e/apps/worker/src/thb-mint/prepare-thb-mint.ts#L18) ยังผูกกับ psp_webhook และ signature_ok รายการ manual จะยังไม่ออก THB อัตโนมัติจนกว่าจะปรับ BE-0804
+- [Migration 0036](../libs/database/src/migrations/1732600000036-DepositVerification.ts) ตรวจหลักฐานตอน commit และตรวจย้อนหลังเมื่ออัปเกรด [DepositReconciler](../apps/worker/src/thb-mint/deposit-reconciler.ts) สร้างคิวให้ #247 จากรายการที่ผ่านเท่านั้น
+- [Worker และ Indexer สำหรับ BE-0804](thb-deposits.md#sandbox-minting) ใช้สัญญา Ownable บน Sandbox chain 235 และตรวจ Transfer จาก address ศูนย์หลัง finality
 
 <a id="deposit-api"></a>
 
@@ -69,10 +70,10 @@
 
 ### เกณฑ์ตรวจรับ
 
-- [ ] จาก depositId ตรวจสอบผู้ดำเนินการ ร้าน ยอด เวลา และเลขอ้างอิงได้ตามสิทธิ์ โดยไม่ต้องให้ผู้ใช้ยืนยันเพิ่ม
-- [ ] ปฏิเสธหลักฐานที่หายไป ไม่ตรงร้าน ไม่ตรงยอด ถูกอ้างซ้ำ หรือเป็น mock ในระบบจริง ไม่ส่งงาน mint และบันทึกสาเหตุให้ตรวจสอบได้
-- [ ] ทดสอบคำสั่งซ้ำ ตัวประมวลผลพร้อมกัน และ restart หลัง commit คำสั่ง ต้องไม่มีงานตกหล่นหรือรับงานเดิมสองครั้ง
-- [ ] ทดสอบ migration และ regression ของประวัติเดิม แทนเกณฑ์ webhook สำหรับรายการ manual ด้วยกรณีตรวจสิทธิ์ หลักฐาน และการกู้คืนงาน
+- [x] จาก depositId ตรวจสอบผู้ดำเนินการ ร้าน ยอด เวลา และเลขอ้างอิงได้ตามสิทธิ์ โดยไม่ต้องให้ผู้ใช้ยืนยันเพิ่ม
+- [x] ปฏิเสธหลักฐานที่หายไป ไม่ตรงร้าน ไม่ตรงยอด ถูกอ้างซ้ำ หรือเป็น mock ในระบบจริง ไม่ส่งงาน mint และบันทึกสาเหตุให้ตรวจสอบได้
+- [x] ทดสอบคำสั่งซ้ำ ตัวประมวลผลพร้อมกัน และ restart หลัง commit คำสั่ง ต้องไม่มีงานตกหล่นหรือรับงานเดิมสองครั้ง
+- [x] ทดสอบ migration และ regression ของประวัติเดิม แทนเกณฑ์ webhook สำหรับรายการ manual ด้วยกรณีตรวจสิทธิ์ หลักฐาน และการกู้คืนงาน
 
 ### ขึ้นกับ
 
@@ -90,63 +91,28 @@
 
 - ปรับ [PR #45](https://github.com/najaroenx/blockchain-reward-platform-be/pull/45) ให้ตรวจหลักฐาน manual ของรายการ CONFIRMED แทนการบังคับ JOIN psp_webhook และ charge.complete ตรวจเจ้าของ wallet LIVE จากฐานข้อมูล ห้ามรับปลายทางที่แอดมินกรอกเอง
 - จอง thb_mint เพียงจุดเดียวต่อ deposit สร้าง THB_MINT หนึ่ง operation หนึ่ง step และ outbox thb.mint.v1 กันงานซ้ำทั้งตอนเข้าคิวและก่อนเซ็น
-- ตรวจ chain ID, contract, ABI, decimals และสิทธิ์ signer ของ deployment เป้าหมายก่อนใช้งาน เวอร์ชัน 1dc42d5 ใช้ MINTER_ROLE และ Mint ส่วน main ที่ตรวจ a07b11b ใช้ onlyOwner และไม่มี Mint ต้องยืนยันเวอร์ชันก่อนเลือกวิธีตรวจ event
+- ตรวจ chain ID, runtime hash, decimals และ owner ของ THB ใน image `95562169760e` ตามสัญญา `a07b11b`
 - เรียก mint(address,uint256) ในธุรกรรมเดียว บันทึก raw_tx ก่อน broadcast เมื่อ retry ให้ตรวจธุรกรรมเดิม รอ finality และตรวจหลักฐานบน chain ก่อนลง ledger
 - บันทึกเครดิตร้านและเดบิต ISSUANCE เท่ากัน อัปเดต balance และ MINTED ใน transaction เดียว การตีกลับอยู่ใน BE-0805
 
 ### เกณฑ์ตรวจรับ
 
-- [ ] ทดสอบตั้งแต่แอดมินยืนยัน 100.50 บาทจนร้านได้ 100500000000000000000 หน่วยฐานเพียงครั้งเดียว ตรวจ tx hash, block และ ledger รวมศูนย์
-- [ ] ไม่มีหลักฐาน ยอดผิด ร้านผิด wallet ไม่พร้อม หรือ signer ไม่มีสิทธิ์ ต้องไม่ส่งธุรกรรม
-- [ ] ทดสอบ restart หลังเซ็น, RPC timeout, log ซ้ำ และ reorg ก่อน finality ต้องไม่ mint หรือเพิ่มยอดซ้ำ
-- [ ] เมื่อ receipt ยืนยัน revert ให้ operation ออกจาก SUBMITTED โดยไม่เพิ่มยอดและเก็บหลักฐานเพื่อกู้คืน
-- [ ] ทดสอบ Worker และ Indexer ร่วมกับรายการจาก #228 โดยไม่สร้าง webhook ปลอม รัน SQL acceptance ที่ปรับตามขอบเขตใหม่
+- [x] ทดสอบตั้งแต่แอดมินยืนยัน 100.50 บาทจนร้านได้ 100500000000000000000 หน่วยฐานเพียงครั้งเดียว ตรวจ tx hash, block และ ledger รวมศูนย์
+- [x] ไม่มีหลักฐาน ยอดผิด ร้านผิด wallet ไม่พร้อม หรือ signer ไม่มีสิทธิ์ ต้องไม่ส่งธุรกรรม
+- [x] ทดสอบ restart หลังเซ็น, RPC timeout, log ซ้ำ และ reorg ก่อน finality ต้องไม่ mint หรือเพิ่มยอดซ้ำ
+- [x] เมื่อ receipt ยืนยัน revert ให้ operation ออกจาก SUBMITTED โดยไม่เพิ่มยอดและเก็บหลักฐานเพื่อกู้คืน
+- [x] ทดสอบ Worker และ Indexer ร่วมกับรายการจาก #228 โดยไม่สร้าง webhook ปลอม รัน SQL acceptance ที่ปรับตามขอบเขตใหม่
 
 ### ขึ้นกับ
 
 #228, #237, #160 และ #165 หากต้องหยุด Worker ให้เก็บธุรกรรมที่เซ็นและงานค้างไว้ตรวจสอบก่อนส่งซ้ำ
 
-### 0804.1 · สร้างงานจากรายการที่ยืนยันแล้ว
+### การทำงานที่ตรวจแล้ว
 
-- [ ] เพิ่มตัวอ่านรายการ CONFIRMED เรียงตาม confirmed_at แล้วตาม id ตัวอย่างใน HTML อ่านรอบละ 20 รายการ กรองงานที่จองแล้วก่อนจำกัดจำนวน เพื่อให้รายการเก่าที่รอ finality ไม่บังรายการใหม่
-- [ ] ตรวจแหล่งหลักฐานก่อนเลือกงาน แยกฐานข้อมูลทดสอบกับระบบจริงให้ชัด เพราะ mock ของ #42 เขียน signature_ok=true และ charge.complete เช่นกัน การตรวจสองฟิลด์นี้อย่างเดียวไม่ยืนยันว่าได้รับเงินจริง
-- [ ] ล็อกแถวที่เลือกและตรวจสถานะซ้ำ ทดสอบสอง instance แย่งงานเดียวกัน ให้ผู้ชนะสร้างข้อมูลสี่ส่วนด้านล่างใน transaction เดียว หากขั้นใดล้มเหลวให้ rollback ทั้งชุด
-- [ ] ปรับ [prepareThbMint](https://github.com/najaroenx/blockchain-reward-platform-be/blob/a6c5d9e/apps/worker/src/thb-mint/prepare-thb-mint.ts) จาก INSERT เป็นอ่านและล็อก thb_mint ที่จองไว้ ตรวจ operation_id, deposit_id, จำนวน และบัญชีผู้รับตรงกันก่อนเซ็น ปรับ fixture ของ #45 ให้สร้างผ่าน queueMint ด้วย
-
-| ตาราง | ค่าที่ต้องเชื่อมถึงกัน | เงื่อนไข |
-|---|---|---|
-| operation | kind=THB_MINT, subject_id=depositId, status=PENDING | actor_scope ของระบบ เช่น system:minter ตาม HTML ดัชนี uq_mint_inflight กันงานซ้อน |
-| thb_mint | deposit_id, operation_id, amount_base, to_account, to_account_id | primary key เป็น deposit_id และ trigger ตรวจสถานะ ยอด ผู้รับ รวมถึง operation ที่อ้างถึง |
-| operation_step | operation_id เดียวกัน, step_index=1, name=mint | หนึ่งแถวเท่านั้น ตอนเข้าคิวยังไม่มี raw_tx |
-| outbox | operation_id เดียวกัน, topic=thb.mint.v1, payload มี depositId | แจ้งงานหลัง commit ใช้ข้อมูลจากฐานข้อมูลในการเซ็น |
-
-### 0804.2 · ตรวจสิทธิ์ เตรียม และส่งธุรกรรม
-
-1. ใช้ [LocalThbChain](https://github.com/najaroenx/blockchain-reward-platform-be/blob/a6c5d9e/apps/worker/src/thb-mint/local-thb-chain.ts) เฉพาะ local ตาม #45 ซึ่งจำกัด chain 1337 หรือ 31337 ตรวจ runtime hash และ ABI กับ [ITHB](https://github.com/corp-ais/blockchain-coupon-marketplace-loyalty/blob/1dc42d5/contracts/interfaces/ITHB.sol) และ [THB tests](https://github.com/corp-ais/blockchain-coupon-marketplace-loyalty/blob/1dc42d5/test/THB.test.js) ก่อนรัน การใช้ signer นอก local ยังต้องออกแบบตาม deployment เป้าหมาย
-2. แยกผู้เรียก API, ผู้เซ็น และผู้รับออกจากกัน แอดมินระบบเป็นผู้ยืนยันรายการ signer ของระบบต้องมีสิทธิ์ mint และผู้รับคือ wallet LIVE ที่ owner_kind กับ owner_id ตรงกับ deposit หากไม่มี wallet ที่ถูกต้องหรือมีหลายใบจนระบุไม่ได้ ให้หยุดก่อนเซ็นและบันทึกสาเหตุ
-3. ตรวจยอดจาก amount_base และที่อยู่ปลายทางที่ไม่ใช่ zero address ล็อก signer ที่เปิดใช้งาน ใช้ nonce ที่รองรับทั้ง next_nonce และ pending nonce บันทึก signer_address, nonce, raw_tx, tx_hash พร้อมปรับ next_nonce ใน transaction เดียว
-4. หลัง commit ให้ [broadcaster](https://github.com/najaroenx/blockchain-reward-platform-be/blob/a6c5d9e/apps/worker/src/infrastructure/signed-step-broadcaster.ts) ส่งธุรกรรมที่บันทึกไว้ เมื่อต้องส่งซ้ำใช้ raw_tx เดิม สถานะ SUBMITTED ยังไม่ใช่หลักฐานให้เครดิตร้าน
-
-### 0804.3 · ตรวจหลักฐานและลงบัญชี
-
-- [ ] [Projector](https://github.com/najaroenx/blockchain-reward-platform-be/blob/a6c5d9e/apps/indexer/src/projector/thb-mint.ts) ต้องอ่านเฉพาะ event ที่ decode แล้ว ไม่ถูก orphan และยังไม่ applied รอ block_number ไม่เกิน last_block ลบ f_finality_depth(now())
-- [ ] สำหรับเวอร์ชัน 1dc42d5 จับคู่ Mint(minter,to,amount) กับ Transfer(0x0,to,value) จาก contract, tx hash และ block hash เดียวกัน ตรวจผู้เซ็น ปลายทาง จำนวน chain ID และ calldata กับ raw_tx และแถวจอง
-- [ ] เมื่อครบเงื่อนไข ให้เขียน chain_event, thb_mint, ledger_entry, thb_balance, thb_deposit และสถานะ operation กับ step ใน transaction เดียว หาก ledger ไม่สมดุลต้อง rollback แม้ถึงขั้น commit แล้ว
-- [ ] ตรวจผลต่างของบัญชีร้าน MERCHANT_THB เพิ่ม 100500000000000000000 และ ISSUANCE ลดเท่ากัน ผลรวมเป็นศูนย์ ยอด on-chain ของผู้รับเพิ่มเพียงครั้งเดียว GET คืน MINTED โดย mint.operationId, txHash และ mintedBlock ตรงกับหลักฐาน
-
-### 0804.4 · จำลองเหตุขัดข้องและตรวจวิธีกู้คืน
-
-| หยุดหรือเกิดปัญหาที่จุดใด | พฤติกรรมที่ต้องทดสอบ |
-|---|---|
-| ก่อน commit คิว หรือหลังจองแต่ก่อนเซ็น | กรณีแรกให้รอบถัดไปเลือกใหม่ กรณีหลังให้ทำงานเดิมต่อ ห้ามสร้าง operation ซ้ำ |
-| เซ็นแล้วแต่ process หยุดก่อนส่ง | เริ่มใหม่แล้วส่ง raw_tx ที่ commit ไว้ nonce และ hash เดิม |
-| RPC timeout หลังส่ง | ตรวจ hash เดิมและ receipt ก่อนตัดสินใจส่งซ้ำ ห้ามสรุปว่า revert จาก timeout |
-| receipt ยืนยันการ revert และไม่มี Mint | เพิ่มการตรวจ receipt ให้ operation และ step ไป CHAIN_REVERTED ตามกฎสถานะ เก็บประวัติเดิม ไม่ลง ledger และไม่เปลี่ยน deposit เป็น MINTED |
-| ต้องการลองใหม่หลัง revert | เปิดประเด็นนโยบาย retry แยก เพราะแม้ uq_mint_inflight ปล่อยแล้ว primary key ของ thb_mint ยังอยู่ ห้ามลบหลักฐานหรือสร้างงานใหม่วนซ้ำ |
-| หลักฐาน Mint กับ Transfer ไม่ครบหรือไม่ตรง | หยุดให้เครดิต แจ้งตรวจและตามอ่าน log ที่ขาด ห้ามสั่ง mint ใหม่เพื่อชดเชย |
-| reorg ก่อน finality หรืออ่าน log ช่วงเดิมซ้ำ | ข้าม event ที่ orphaned ติดตามสายหลักใหม่และลง ledger ได้ครั้งเดียว ทดสอบ T31 กับ partial index ปัจจุบัน |
-
-ใช้ [Hardhat E2E ของ #45](https://github.com/najaroenx/blockchain-reward-platform-be/blob/a6c5d9e/apps/worker/test/thb-mint-chain.e2e-spec.ts) เป็นฐาน ตั้ง TEST_THB_RPC_URL, TEST_THB_ARTIFACT และ TEST_POSTGRES_URL ให้ชี้เฉพาะระบบทดสอบ ตรวจผลว่า suite รันจริง เพราะหากไม่มีทั้ง RPC และ artifact ชุดนี้จะถูกข้าม
+1. [DepositReconciler](../apps/worker/src/thb-mint/deposit-reconciler.ts) เลือกรายการ manual ที่ผ่านการตรวจ ล็อกด้วย SKIP LOCKED และสร้าง operation, thb_mint, step และ outbox พร้อมกัน
+2. [prepareThbMint](../apps/worker/src/thb-mint/prepare-thb-mint.ts) ตรวจยอด บัญชีร้านและ wallet LIVE จากฐานข้อมูล จากนั้นเซ็นและเก็บ raw_tx พร้อม nonce และ hash ก่อนส่ง ตรวจปลายทางและยอดอีกครั้งก่อน broadcast
+3. [ตัวตรวจ receipt](../apps/indexer/src/projector/thb-mint.ts) ใช้ประวัติบล็อกเดียวกับ Coupon ตรวจ hash, calldata, signer และ Transfer จากศูนย์ รอ finality ก่อนลงบัญชีร้านและ ISSUANCE ใน transaction เดียว
+4. [การทดสอบบน Hardhat](../apps/worker/test/thb-mint-chain.e2e-spec.ts) ครอบคลุม wallet ที่ยังไม่พร้อม การหยุดหลังเซ็น การขาดการตอบกลับจาก RPC การเปลี่ยนสายก่อน finality และ receipt ที่ revert รายการ CHAIN_REVERTED ต้องเก็บการจองเดิมไว้ตรวจสอบ
 
 <details>
 <summary>ผลตรวจตาม HTML ก่อนเปลี่ยนขอบเขต · เก็บไว้ใช้อ้างอิงย้อนหลังเท่านั้น</summary>

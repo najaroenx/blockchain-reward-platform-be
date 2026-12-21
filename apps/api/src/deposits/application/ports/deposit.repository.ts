@@ -19,6 +19,13 @@ export interface DepositView {
   createdAt: string;
   confirmedAt: string | null;
   mintedAt: string | null;
+  verification?: {
+    operatorId: string | null;
+    merchantId: string;
+    reference: string;
+    checkedAt: string;
+    rejection: string | null;
+  };
   mint: {
     operationId: string;
     amountBase: string;

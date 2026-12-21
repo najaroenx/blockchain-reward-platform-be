@@ -4,6 +4,8 @@ Backend สำหรับ coupon marketplace บน EVM กำลังย้�
 จาก Python backend เดิม (ดู `legacy-python/` — ยังอยู่ครบ ใช้เป็นอ้างอิง business logic/schema
 ที่ verify กับ smart contract แล้ว ดู `AGENTS.md` ก่อน implement ทุก feature)
 
+[เติม THB โดยแอดมิน · สรุป BE-0802 ถึง BE-0804](docs/feat-12-changelog.md) · [วิธีทดสอบบน Sandbox](docs/thb-deposits.md)
+
 โครงสร้างเป็น Nest monorepo สามแอป ตรงกับสามบทบาทเดิม:
 
 ```text
