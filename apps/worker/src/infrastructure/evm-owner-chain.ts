@@ -46,7 +46,11 @@ export class EvmOwnerChain {
     env: NodeJS.ProcessEnv,
     abi: Interface,
     method: string,
-    options: { allowBesu?: boolean; expectedDecimals?: bigint } = {},
+    options: {
+      allowBesu?: boolean;
+      localHosts?: readonly string[];
+      expectedDecimals?: bigint;
+    } = {},
   ): Promise<EvmOwnerChain> {
     const parsed = settingsSchema.safeParse(env);
     if (!parsed.success) {
@@ -115,6 +119,7 @@ export class EvmOwnerChain {
           '127.0.0.1',
           '[::1]',
           'host.docker.internal',
+          ...(options.localHosts ?? []),
         ];
         if (
           env.APP_ENV === 'production' ||

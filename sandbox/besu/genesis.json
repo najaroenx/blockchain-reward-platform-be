@@ -1,0 +1,55 @@
+{
+  "config": {
+    "chainId": 235,
+    "homesteadBlock": 0,
+    "eip150Block": 0,
+    "eip155Block": 0,
+    "eip158Block": 0,
+    "byzantiumBlock": 0,
+    "constantinopleBlock": 0,
+    "constantinopleFixBlock": 0,
+    "istanbulBlock": 0,
+    "muirGlacierBlock": 0,
+    "berlinBlock": 0,
+    "londonBlock": 0,
+    "arrowGlacierBlock": 0,
+    "grayGlacierBlock": 0,
+    "mergeNetSplitBlock": 0,
+    "shanghaiTime": 0,
+    "cancunTime": 0,
+    "qbft": {
+      "blockperiodseconds": 2,
+      "emptyblockperiodseconds": 2,
+      "epochlength": 30000,
+      "requesttimeoutseconds": 60,
+      "validatorselectionmode": "blockheader"
+    }
+  },
+  "nonce": "0x0",
+  "timestamp": "0x0",
+  "gasLimit": "0x1c9c380",
+  "difficulty": "0x1",
+  "mixHash": "0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365",
+  "coinbase": "0x0000000000000000000000000000000000000000",
+  "alloc": {
+    "0xd69ec354d34862bc0d3f08ebfd32cb5eaa226547": {
+      "balance": "0x4a47e3c12448f4ad000000"
+    },
+    "0x45c399498dbd8974f86238308a22dc74db1ed332": {
+      "balance": "0x4a47e3c12448f4ad000000"
+    },
+    "0x46c7dcfe5763599be4cc3c1b1410a451c197f20b": {
+      "balance": "0x4a47e3c12448f4ad000000"
+    },
+    "0x627306090abab3a6e1400e9345bc60c78a8bef57": {
+      "balance": "0x4a47e3c12448f4ad000000"
+    },
+    "0xfe3b557e8fb62b89f4916b721be55ceb828dbd73": {
+      "balance": "0xad78ebc5ac6200000"
+    },
+    "0xf17f52151ebef6c7334fad080c5704d77216b732": {
+      "balance": "0x13da329b6336471800000"
+    }
+  },
+  "extraData": "0xf83aa00000000000000000000000000000000000000000000000000000000000000000d594d69ec354d34862bc0d3f08ebfd32cb5eaa226547c080c0"
+}

@@ -30,6 +30,7 @@
     "seed:platform-admin": "ts-node -r tsconfig-paths/register scripts/seed-platform-admin.ts",
     "seed": "ts-node -r tsconfig-paths/register scripts/seed.ts",
     "indexer:replay": "ts-node -r tsconfig-paths/register apps/indexer/src/replay/main.ts",
+    "sandbox:sync-contracts": "ts-node scripts/sync-sandbox-contracts.ts",
     "abi:sync": "ts-node scripts/sync-abis.ts",
     "abi:check": "ts-node scripts/sync-abis.ts --check"
   },

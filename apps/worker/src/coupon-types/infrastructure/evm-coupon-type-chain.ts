@@ -19,10 +19,7 @@ export async function connectCouponTypeChain(
     },
     couponAbi,
     'createCouponType',
-    {
-      allowBesu:
-        env.THB_MINT_ENABLED === 'true' && env.APP_ENV === 'development',
-    },
+    { allowBesu: true, localHosts: ['besu-node', 'chain'] },
   );
   return {
     ownerAddress: chain.ownerAddress,
