@@ -200,7 +200,7 @@ Resolve point types awaiting business configuration before reverting migration
 
 ## สร้างสกุลแต้ม
 
-`POST /v1/point-types` รับ `name`, `symbol` และ `decimals: 18` โดยต้องใช้ access token ของผู้ดูแลร้านและ header `Idempotency-Key` เมื่อรับคำขอแล้ว API คืน `202 Accepted` พร้อม `operationId` และสถานะ `REQUESTED`
+`POST /api/v1/point-types` รับ `name`, `symbol` และ `decimals: 18` โดยต้องใช้ access token ของผู้ดูแลร้านและ header `Idempotency-Key` เมื่อรับคำขอแล้ว API คืน `202 Accepted` พร้อม `operationId` และสถานะ `REQUESTED`
 
 `POINT_TYPE_ADMISSION_ENABLED` มีค่าเริ่มต้นเป็น `false` ก่อนเปิดใช้นอกชุดทดสอบ ให้รัน migration และตรวจว่า Worker รองรับ `POINT_TYPE_CREATE` กับ Factory ที่ตรวจสอบ deployment แล้ว งานส่งธุรกรรมและยืนยันผลอยู่ใน [BE-0503](https://github.com/najaroenx/blockchain-reward-platform/issues/198)
 

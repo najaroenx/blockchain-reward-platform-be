@@ -15,7 +15,6 @@ RUN npm run build -- worker
 
 FROM build AS build-indexer
 COPY apps/indexer ./apps/indexer
-COPY legacy-python/src/marketplace/infrastructure/blockchain/abi/*.json ./legacy-python/src/marketplace/infrastructure/blockchain/abi/
 RUN npm run build -- indexer
 
 FROM build AS build-api

@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { PostgresOutboxRepository } from '../src/infrastructure/postgres-outbox.repository';
-import { OperationHandler } from '../src/runtime/outbox';
+import { LeaseLost, OperationHandler } from '../src/runtime/outbox';
 import { WorkerSettings } from '../src/runtime/settings';
 import { WorkerModule } from '../src/worker.module';
 
@@ -79,7 +79,7 @@ postgresSuite('Worker with the PostgreSQL migration schema', () => {
     ).rows;
   }
 
-  async function waitForAck(id: string) {
+  async function waitForAck(id: string, timeoutMs = 10_000) {
     await waitUntil(
       async () =>
         (
@@ -88,7 +88,7 @@ postgresSuite('Worker with the PostgreSQL migration schema', () => {
             [id],
           )
         ).rows[0]?.sent === true,
-      10_000,
+      timeoutMs,
     );
     expect(
       (
@@ -100,11 +100,11 @@ postgresSuite('Worker with the PostgreSQL migration schema', () => {
     ).toEqual({ status: 'MANUAL_REVIEW', error_note: 'effect' });
   }
 
-  it('lets one of two polling workers commit the state change and ack once', async () => {
-    const id = await seed();
+  it('picks up a new job within five seconds and only acknowledges it once', async () => {
     const unsupported = await seed('COUPON_ISSUE');
     await Promise.all([start(), start()]);
-    await waitForAck(id);
+    const id = await seed();
+    await waitForAck(id, 5_000);
     expect((await history(id)).map((event) => event.to_status)).toEqual([
       'PENDING',
       'MANUAL_REVIEW',
@@ -124,6 +124,28 @@ postgresSuite('Worker with the PostgreSQL migration schema', () => {
         ])
       ).rows[0].sent_at,
     ).toBeNull();
+  });
+
+  it('rejects redelivery of an acknowledged claim before running its handler again', async () => {
+    const id = await seed();
+    const repository = new PostgresOutboxRepository(
+      new WorkerSettings(databaseUrl, 30_000),
+    );
+    const handler = jest.fn(saveEffect);
+    try {
+      const job = await repository.claim([kind], 'test-worker', 30_000);
+      if (!job) throw new Error('Expected to claim the seeded job');
+
+      await repository.execute(job, handler);
+      await waitForAck(id);
+
+      await expect(repository.execute(job, handler)).rejects.toBeInstanceOf(
+        LeaseLost,
+      );
+      expect(handler).toHaveBeenCalledTimes(1);
+    } finally {
+      await repository.onApplicationShutdown();
+    }
   });
 
   it('rolls back three failed effects and records each backoff in operation_event', async () => {

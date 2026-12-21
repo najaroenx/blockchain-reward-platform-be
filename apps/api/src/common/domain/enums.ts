@@ -1,0 +1,81 @@
+export enum ActorKind {
+  SYSTEM = 'SYSTEM',
+  MERCHANT_ADMIN = 'MERCHANT_ADMIN',
+  CUSTOMER = 'CUSTOMER',
+  PLATFORM_ADMIN = 'PLATFORM_ADMIN',
+}
+
+export enum OwnerKind {
+  MERCHANT = 'MERCHANT',
+  CUSTOMER = 'CUSTOMER',
+  PLATFORM = 'PLATFORM',
+}
+
+export enum AccountStatus {
+  PENDING = 'PENDING',
+  PENDING_WALLET = 'PENDING_WALLET',
+  ACTIVE = 'ACTIVE',
+  SUSPENDED = 'SUSPENDED',
+  CLOSED = 'CLOSED',
+}
+
+export enum WalletStatus {
+  REQUESTED = 'REQUESTED',
+  LIVE = 'LIVE',
+  FAILED = 'FAILED',
+}
+
+export enum OperationKind {
+  MERCHANT_PROVISION = 'MERCHANT_PROVISION',
+  CUSTOMER_PROVISION = 'CUSTOMER_PROVISION',
+  POINT_TYPE_CREATE = 'POINT_TYPE_CREATE',
+  POINT_TRANSFER = 'POINT_TRANSFER',
+  COUPON_TYPE_CREATE = 'COUPON_TYPE_CREATE',
+  COUPON_ISSUE = 'COUPON_ISSUE',
+  COUPON_REDEEM = 'COUPON_REDEEM',
+  LISTING_CREATE = 'LISTING_CREATE',
+  LISTING_DELETE = 'LISTING_DELETE',
+  LISTING_BUY = 'LISTING_BUY',
+  THB_MINT = 'THB_MINT',
+}
+
+export enum OperationStatus {
+  PENDING = 'PENDING',
+  SUBMITTED = 'SUBMITTED',
+  CONFIRMED = 'CONFIRMED',
+  FINALIZED = 'FINALIZED',
+  CHAIN_REVERTED = 'CHAIN_REVERTED',
+  ORPHANED = 'ORPHANED',
+  MANUAL_REVIEW = 'MANUAL_REVIEW',
+}
+
+export enum ReservationSubjectType {
+  POINT_BALANCE = 'POINT_BALANCE',
+  COUPON_UNIT = 'COUPON_UNIT',
+  LISTING = 'LISTING',
+  THB_BALANCE = 'THB_BALANCE',
+  ESCROW = 'ESCROW',
+}
+
+export enum OutboxTopic {
+  MERCHANT_PROVISION_V1 = 'merchant.provision.v1',
+  LISTING_CREATE_V1 = 'listing.create.v1',
+  LISTING_DELETE_V1 = 'listing.delete.v1',
+  POINT_TYPE_CREATE_V1 = 'point-type.create.v1',
+  COUPON_TYPE_CREATE_V1 = 'coupon.type.create.v1',
+}
+
+export enum TokenTypeStatus {
+  REQUESTED = 'REQUESTED',
+  LIVE = 'LIVE',
+  FAILED = 'FAILED',
+  RETIRED = 'RETIRED',
+}
+
+export enum CouponCodeState {
+  ISSUED = 'ISSUED',
+  HELD = 'HELD',
+  REDEEMED = 'REDEEMED',
+  EXPIRED = 'EXPIRED',
+  VOIDED = 'VOIDED',
+}

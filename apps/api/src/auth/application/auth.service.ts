@@ -1,4 +1,6 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { ActorKind } from '../../common/domain/enums';
+import { HashPrefix, recordId } from '../../common/hash.util';
 import { normalizeEmail, Subject } from '../domain/subject';
 import { LoginResult } from './dto/login-result.dto';
 import { RefreshResult } from './dto/refresh-result.dto';
@@ -26,10 +28,6 @@ export const REFRESH_TTL_SECONDS = 60 * 60 * 24 * 30;
 const DUMMY_PASSWORD_HASH =
   '$argon2id$v=19$m=65536,t=3,p=4$AAAAAAAAAAAAAAAAAAAAAA$' +
   'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
-
-function shortId(prefix: string): string {
-  return `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
-}
 
 /** 256 bits from a CSPRNG, url-safe. Never stored as presented — only its sha256. */
 function newRefreshToken(): string {
@@ -84,12 +82,12 @@ export class AuthService {
       throw new InvalidCredentialsException();
     }
 
-    const sessionId = shortId('ses');
-    const familyId = shortId('fam');
+    const sessionId = recordId(HashPrefix.SESSION);
+    const familyId = recordId(HashPrefix.FAMILY);
     const refreshToken = newRefreshToken();
     const expiresAt = new Date(Date.now() + REFRESH_TTL_SECONDS * 1000);
     const subject: Subject = {
-      kind: 'MERCHANT_ADMIN',
+      kind: ActorKind.MERCHANT_ADMIN,
       id: account.id,
       merchantId: account.merchantId,
     };
@@ -176,7 +174,7 @@ export class AuthService {
       throw new RefreshTokenRevokedException();
     }
 
-    const nextSessionId = shortId('ses');
+    const nextSessionId = recordId(HashPrefix.SESSION);
     const nextRefreshToken = newRefreshToken();
     const expiresAt = new Date(Date.now() + REFRESH_TTL_SECONDS * 1000);
 
@@ -188,7 +186,7 @@ export class AuthService {
     });
 
     const subject: Subject = {
-      kind: 'MERCHANT_ADMIN',
+      kind: ActorKind.MERCHANT_ADMIN,
       id: adminId,
       merchantId,
     };
