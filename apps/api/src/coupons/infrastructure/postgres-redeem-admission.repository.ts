@@ -3,6 +3,10 @@ import { ConfigService } from '@app/config';
 import { createHash, randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { z } from 'zod';
+import {
+  IdempotencyOperation,
+  idempotencyScope,
+} from '../../idempotency/idempotency-scope';
 import { VerifiedToken } from '../../auth/application/ports/token-verifier.port';
 import {
   RedeemAccepted,
@@ -68,7 +72,10 @@ export class PostgresRedeemAdmissionRepository extends RedeemAdmissionRepository
   }: RedeemAdmission) {
     return this.dataSource.transaction('READ COMMITTED', async (db) => {
       const wallet = await this.resolveWallet(db, identity);
-      const scope = `user:${identity.subject.kind}:${identity.subject.id}:POST:/v1/coupons/redeem`;
+      const scope = idempotencyScope({
+        actor: identity.subject,
+        operation: IdempotencyOperation.REDEEM_COUPON,
+      });
       const context = {
         amount: redeemAmount,
         chainId: deployment.chainId,

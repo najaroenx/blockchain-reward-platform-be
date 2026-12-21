@@ -13,6 +13,9 @@ export class AuthSessionEntity {
   @Column({ name: 'subject_kind', type: 'varchar', length: 40 })
   subjectKind: string;
 
+  @Column({ name: 'platform_admin_id', type: 'text', nullable: true })
+  platformAdminId: string | null;
+
   /** Plain FK column, no relation. */
   @Column({ name: 'merchant_admin_id', type: 'text', nullable: true })
   merchantAdminId: string | null;

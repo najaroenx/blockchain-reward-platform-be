@@ -2,8 +2,6 @@ import {
   calculateListingTotalPrice,
   isPositiveUint256,
   isValidListingQuantity,
-  ListingSellerKind,
-  sellerActorScope,
 } from './listing.vo';
 
 describe('listing.vo', () => {
@@ -42,17 +40,6 @@ describe('listing.vo', () => {
     it('multiplies arbitrary-precision unitPrice by quantity without floating-point loss', () => {
       expect(calculateListingTotalPrice('80000000000000000000', 5)).toBe(
         '400000000000000000000',
-      );
-    });
-  });
-
-  describe('sellerActorScope', () => {
-    it('formats merchant and customer scopes per ck_operation_actor_scope', () => {
-      expect(sellerActorScope(ListingSellerKind.MERCHANT, 'mch_1')).toBe(
-        'merchant:mch_1',
-      );
-      expect(sellerActorScope(ListingSellerKind.CUSTOMER, 'cus_1')).toBe(
-        'customer:cus_1',
       );
     });
   });

@@ -3,7 +3,7 @@ import { DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECONDS } from '@app/config';
 import { LoginResult } from '../../application/dto/login-result.dto';
 
 export class SubjectResponseDto {
-  @ApiProperty({ enum: ['MERCHANT_ADMIN'] })
+  @ApiProperty({ enum: ['MERCHANT_ADMIN', 'PLATFORM_ADMIN'] })
   kind: string;
 
   @ApiProperty({ example: 'adm_19bd' })
@@ -49,7 +49,11 @@ export class LoginErrorResponseDto {
   error: LoginErrorDto;
 }
 
-export function toLoginResponse(result: LoginResult): LoginResponseDto {
+export function toLoginResponse(
+  result: Pick<LoginResult, 'accessToken' | 'expiresIn' | 'subject'> & {
+    merchantStatus: string | null;
+  },
+): LoginResponseDto {
   const dto = new LoginResponseDto();
   dto.accessToken = result.accessToken;
   dto.expiresIn = result.expiresIn;

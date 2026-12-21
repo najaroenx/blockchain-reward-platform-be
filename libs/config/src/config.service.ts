@@ -28,10 +28,6 @@ export class ConfigService {
     };
   }
 
-  get mockDepositPaymentsEnabled(): boolean {
-    return this.env.MOCK_DEPOSIT_PSP_ENABLED === 'true';
-  }
-
   get depositCheckoutRateLimit() {
     return {
       limit: this.env.DEPOSIT_CHECKOUT_RATE_LIMIT,

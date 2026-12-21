@@ -9,7 +9,6 @@ import {
   Param,
   Post,
   Res,
-  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -22,6 +21,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiResponse,
+  ApiForbiddenResponse,
   ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
@@ -30,7 +30,8 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { VerifiedToken } from '../../auth/application/ports/token-verifier.port';
 import { CurrentAuthContext } from '../../auth/presentation/decorators/current-subject.decorator';
-import { BearerAuthGuard } from '../../auth/presentation/guards/bearer-auth.guard';
+import { Roles } from '../../auth/presentation/decorators/roles.decorator';
+import { ActorKind } from '../../common/domain/enums';
 import {
   DepositError,
   DepositErrorCode,
@@ -41,17 +42,18 @@ import { amountSatangPattern, amountSatangSchema } from '../domain/deposit';
 import { DepositCreatedResponseDto } from './dto/deposit-created-response.dto';
 import { DepositViewResponseDto } from './dto/deposit-view-response.dto';
 
-const requestSchema = z.strictObject({ amountSatang: amountSatangSchema });
+const requestSchema = z.strictObject({
+  merchantId: z.string().trim().min(1).max(128),
+  amountSatang: amountSatangSchema,
+});
 const keyHeader = 'Idempotency-Key';
 const statusByError: Record<DepositErrorCode, number> = {
-  UNAUTHENTICATED: 401,
   VALIDATION_FAILED: 400,
-  IDEMPOTENCY_KEY_IN_PROGRESS: 409,
-  IDEMPOTENCY_KEY_REUSED: 409,
+  FORBIDDEN: 403,
+  MERCHANT_NOT_FOUND: 404,
   RATE_LIMITED: 429,
   DEPOSIT_NOT_FOUND: 404,
   DEPOSIT_UNAVAILABLE: 503,
-  PAYMENT_UNAVAILABLE: 503,
 };
 
 function asHttpError(error: unknown) {
@@ -66,21 +68,21 @@ function asHttpError(error: unknown) {
 @ApiBearerAuth()
 @ApiTags('Deposits')
 @ApiUnauthorizedResponse({
-  description: 'A valid merchant administrator session is required.',
+  description: 'A valid administrator session is required.',
 })
 @ApiServiceUnavailableResponse({
-  description: 'The deposit store or checkout adapter is unavailable.',
+  description: 'The deposit store is unavailable.',
 })
-@UseGuards(BearerAuthGuard)
 @Controller(['v1/deposits', 'api/v1/deposits'])
 export class DepositsController {
   constructor(private readonly deposits: DepositsUseCase) {}
 
   @Post()
+  @Roles(ActorKind.PLATFORM_ADMIN)
   @HttpCode(201)
   @Header('Cache-Control', 'no-store')
   @ApiOperation({
-    summary: 'Create a deposit and return its payment status',
+    summary: 'Confirm a manual THB deposit as a platform administrator',
   })
   @ApiHeader({
     name: keyHeader,
@@ -90,15 +92,14 @@ export class DepositsController {
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['amountSatang'],
       additionalProperties: false,
+      required: ['merchantId', 'amountSatang'],
       properties: {
+        merchantId: { type: 'string', example: 'mch_example' },
         amountSatang: {
           type: 'string',
-          pattern: amountSatangPattern.source,
           example: '10050',
-          description:
-            'Integer satang within the configured per-deposit limits.',
+          pattern: amountSatangPattern.source,
         },
       },
     },
@@ -106,17 +107,17 @@ export class DepositsController {
   @ApiCreatedResponse({ type: DepositCreatedResponseDto })
   @ApiOkResponse({
     type: DepositCreatedResponseDto,
-    description: 'Replay of the original deposit response.',
+    description: 'Replay of a saved confirmation.',
   })
-  @ApiBadRequestResponse({ description: 'Invalid amount or Idempotency-Key.' })
-  @ApiConflictResponse({
-    description:
-      'The idempotency key is in progress or belongs to a different request.',
+  @ApiBadRequestResponse({ description: 'Invalid deposit or key.' })
+  @ApiForbiddenResponse({
+    description: 'Platform administrator and active merchant required.',
   })
+  @ApiConflictResponse({ description: 'Idempotency key conflict.' })
+  @ApiNotFoundResponse({ description: 'Merchant not found.' })
   @ApiResponse({
     status: 429,
-    description: 'The merchant reached the checkout rate limit.',
-    headers: { 'Retry-After': { schema: { type: 'integer', minimum: 1 } } },
+    description: 'Merchant deposit rate limit exceeded.',
   })
   async createDeposit(
     @CurrentAuthContext() identity: VerifiedToken,
@@ -124,40 +125,19 @@ export class DepositsController {
     @Body() body: unknown,
     @Res({ passthrough: true }) response: Response,
   ) {
-    if (!key) {
-      throw new HttpException(
-        {
-          code: 'IDEMPOTENCY_KEY_REQUIRED',
-          message: 'Idempotency-Key is required.',
-        },
-        400,
-      );
-    }
-    if (!key.trim() || key.length < 8 || key.length > 255) {
-      throw new HttpException(
-        {
-          code: 'IDEMPOTENCY_KEY_INVALID',
-          message: 'Idempotency-Key must be 8–255 characters long.',
-        },
-        400,
-      );
-    }
     const request = requestSchema.safeParse(body);
-    if (!request.success) {
-      throw new HttpException(
-        {
-          code: 'VALIDATION_FAILED',
-          message: 'Provide only amountSatang as a positive integer string.',
-        },
-        400,
+    if (!request.success)
+      throw asHttpError(
+        new DepositError(
+          'VALIDATION_FAILED',
+          'Provide merchantId and a positive integer string amountSatang.',
+        ),
       );
-    }
     try {
-      const result = await this.deposits.create(
-        identity,
-        key,
-        request.data.amountSatang,
-      );
+      const result = await this.deposits.create(identity, key, {
+        merchantId: request.data.merchantId,
+        amountSatang: request.data.amountSatang,
+      });
       response.status(result.replayed ? 200 : 201);
       return result.body;
     } catch (error) {
@@ -169,9 +149,10 @@ export class DepositsController {
   }
 
   @Get(':depositId')
+  @Roles(ActorKind.PLATFORM_ADMIN, ActorKind.MERCHANT_ADMIN)
   @Header('Cache-Control', 'no-store')
   @ApiOperation({
-    summary: 'Read a deposit belonging to the authenticated merchant',
+    summary: 'Read a deposit as its merchant or a platform administrator',
   })
   @ApiOkResponse({ type: DepositViewResponseDto })
   @ApiNotFoundResponse({

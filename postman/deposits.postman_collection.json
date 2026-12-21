@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "THB deposit admission",
-    "description": "Run against a test API with MOCK_DEPOSIT_PSP_ENABLED=true and the default deposit limits. Set accessToken to a fresh access token from merchant login.",
+    "name": "Manual THB deposits",
+    "description": "Test database only. Set merchantId, username and password in a private local environment. Running creates a confirmed deposit.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -10,13 +10,45 @@
       "value": "http://127.0.0.1:3000"
     },
     {
-      "key": "accessToken",
+      "key": "merchantId",
       "value": ""
     }
   ],
   "item": [
     {
-      "name": "Confirm a simulated deposit",
+      "name": "Platform login",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/auth/platform/login",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"username\":\"{{username}}\",\"password\":\"{{password}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Platform login', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().subject.kind).to.eql('PLATFORM_ADMIN');",
+              "});",
+              "pm.variables.set('accessToken',pm.response.json().accessToken);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Confirm one manual deposit",
       "request": {
         "method": "POST",
         "header": [
@@ -36,7 +68,7 @@
         "url": "{{baseUrl}}/v1/deposits",
         "body": {
           "mode": "raw",
-          "raw": "{\"amountSatang\": \"10050\"}",
+          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amountSatang\": \"10050\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -65,9 +97,9 @@
               "  pm.expect(deposit.amountSatang).to.eql('10050');",
               "  pm.expect(deposit.amountBase).to.eql('100500000000000000000');",
               "});",
-              "pm.test('Mock payment confirmed immediately', () => {",
+              "pm.test('Manual confirmation recorded', () => {",
               "  pm.expect(deposit.status).to.eql('CONFIRMED');",
-              "  pm.expect(deposit.paymentUrl).to.be.null;",
+              "  pm.expect(deposit).not.to.have.property('paymentUrl');",
               "});",
               "pm.collectionVariables.set('depositId', deposit.depositId);",
               "pm.collectionVariables.set('depositResponse', pm.response.text());"
@@ -97,7 +129,7 @@
         "url": "{{baseUrl}}/v1/deposits",
         "body": {
           "mode": "raw",
-          "raw": "{\"amountSatang\": \"10050\"}",
+          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amountSatang\": \"10050\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -137,7 +169,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "pm.test('Payment evidence is reflected in deposit status', () => {",
+              "pm.test('Manual deposit awaits mint', () => {",
               "  const deposit = pm.response.json();",
               "  pm.expect(deposit.status).to.eql('CONFIRMED');",
               "  pm.expect(deposit.confirmedAt).to.be.a('string');",
@@ -169,7 +201,7 @@
         "url": "{{baseUrl}}/v1/deposits",
         "body": {
           "mode": "raw",
-          "raw": "{\"amountSatang\": \"10051\"}",
+          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amountSatang\": \"10051\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -211,7 +243,7 @@
         "url": "{{baseUrl}}/v1/deposits",
         "body": {
           "mode": "raw",
-          "raw": "{\"amountSatang\": \"1999\"}",
+          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amountSatang\": \"1999\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -246,6 +278,31 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('HTTP 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Logout",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/auth/logout",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Logout', () => pm.response.to.have.status(204));",
+              "pm.variables.unset('accessToken');"
             ]
           }
         }

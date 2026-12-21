@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../common/hash.util';
+import { IdempotencyContext, idempotencyScope } from './idempotency-scope';
 import {
   InvalidIdempotencyKeyException,
   MissingIdempotencyKeyException,
@@ -13,13 +14,12 @@ export const IDEMPOTENCY_KEY_MAX_LENGTH = 255;
  */
 export const IDEMPOTENCY_TTL_MS = 72 * 60 * 60 * 1000;
 
-export interface PrepareIdempotencyInput {
+export type PrepareIdempotencyInput = IdempotencyContext & {
   readonly key: string | undefined;
-  readonly scope: string;
   readonly payload: unknown;
   readonly now?: Date;
   readonly ttlMs?: number;
-}
+};
 
 export interface PreparedIdempotency {
   readonly scope: string;
@@ -44,11 +44,6 @@ export function requireIdempotencyKey(raw: string | undefined): string {
     throw new InvalidIdempotencyKeyException();
   }
   return raw;
-}
-
-/** This project's convention for hash-shaped columns: lowercase `0x` + 64 hex chars. */
-export function sha256Hex(value: string): string {
-  return '0x' + createHash('sha256').update(value).digest('hex');
 }
 
 /**
@@ -89,7 +84,7 @@ export function prepareIdempotency(
   const ttlMs = input.ttlMs ?? IDEMPOTENCY_TTL_MS;
 
   return {
-    scope: input.scope,
+    scope: idempotencyScope(input),
     idempotencyKey,
     fingerprint: idempotencyFingerprint(input.payload),
     expiresAt: new Date(baseTime + ttlMs),

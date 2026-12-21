@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import {
   AdminAccount,
+  PlatformAccount,
   AdminAccountReaderPort,
 } from '../application/ports/admin-account-reader.port';
 
@@ -20,6 +21,20 @@ interface AdminAccountRow {
 @Injectable()
 export class SqlAdminAccountReader implements AdminAccountReaderPort {
   constructor(private readonly dataSource: DataSource) {}
+
+  async findByUsername(
+    username: string,
+    manager?: EntityManager,
+  ): Promise<PlatformAccount | null> {
+    const [account] = await (manager ?? this.dataSource.manager).query<
+      PlatformAccount[]
+    >(
+      `SELECT id, password_hash AS "passwordHash", disabled_at AS "disabledAt"
+       FROM platform_admin WHERE username=$1 ${manager ? 'FOR SHARE' : ''}`,
+      [username],
+    );
+    return account ?? null;
+  }
 
   findByEmail(emailNormalized: string): Promise<AdminAccount | null> {
     return this.queryByEmail(this.dataSource.manager, emailNormalized, false);

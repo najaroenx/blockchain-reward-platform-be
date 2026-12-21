@@ -12,10 +12,6 @@ export function satangToBase(amountSatang: string): string {
   return (BigInt(amountSatang) * 10n ** 16n).toString();
 }
 
-export function depositScope(merchantId: string): string {
-  return `merchant:${merchantId}:POST:/v1/deposits`;
-}
-
 export const depositStatuses = [
   'PENDING_PAYMENT',
   'CONFIRMED',

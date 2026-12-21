@@ -53,3 +53,15 @@ export class SessionCompromisedException extends Error {
     super('session นี้ถูกยกเลิกเพื่อความปลอดภัย กรุณาเข้าสู่ระบบใหม่');
   }
 }
+
+export class RoleForbiddenException extends Error {
+  constructor() {
+    super('This role cannot perform the requested action.');
+  }
+}
+
+export class InvalidAdminSessionException extends Error {
+  constructor() {
+    super('A current administrator session is required.');
+  }
+}

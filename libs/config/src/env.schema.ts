@@ -47,7 +47,6 @@ export const ApiEnvSchema = z
     POINT_TYPE_ADMISSION_ENABLED: z.enum(['true', 'false']).default('false'),
     DEPOSIT_MIN_SATANG: satangLimit.prefault('2000'),
     DEPOSIT_MAX_SATANG: satangLimit.prefault('5000000'),
-    MOCK_DEPOSIT_PSP_ENABLED: z.enum(['true', 'false']).default('false'),
     DEPOSIT_CHECKOUT_RATE_LIMIT: z.coerce
       .number()
       .int()
@@ -156,15 +155,6 @@ export const ApiEnvSchema = z
       ctx.addIssue({
         code: 'custom',
         message: 'DEPOSIT_MIN_SATANG must not exceed DEPOSIT_MAX_SATANG',
-      });
-    }
-    if (
-      value.APP_ENV === 'production' &&
-      value.MOCK_DEPOSIT_PSP_ENABLED === 'true'
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'MOCK_DEPOSIT_PSP_ENABLED is not allowed in production',
       });
     }
     if (value.APP_ENV === 'production') {

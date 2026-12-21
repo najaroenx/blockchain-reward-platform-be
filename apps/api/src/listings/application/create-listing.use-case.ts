@@ -1,3 +1,4 @@
+import { IdempotencyOperation } from '../../idempotency/idempotency-scope';
 import { ActorKind } from '../../common/domain/enums';
 import { HashPrefix, recordId } from '../../common/hash.util';
 import {
@@ -13,7 +14,6 @@ import {
   ListingPaymentKind,
   ListingSellerKind,
   ListingStatus,
-  sellerActorScope,
 } from '../domain/listing.vo';
 import {
   CreateListingAcceptedBody,
@@ -91,10 +91,10 @@ export class CreateListingUseCase {
     }
     const { paymentKind, pointTypeId } = resolvePayment(command.pointTypeId);
 
-    const scope = sellerActorScope(auth.sellerKind, auth.sellerId);
     const idempotency = prepareIdempotency({
       key: idempotencyKey,
-      scope,
+      actor: { kind: auth.sellerKind, id: auth.sellerId },
+      operation: IdempotencyOperation.CREATE_LISTING,
       payload: {
         couponTypeId: command.couponTypeId,
         unitPrice: command.unitPrice,

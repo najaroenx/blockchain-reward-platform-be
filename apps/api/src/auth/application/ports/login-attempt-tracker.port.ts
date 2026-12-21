@@ -1,4 +1,4 @@
-import { AdminAccount } from './admin-account-reader.port';
+import { AdminAccount, PlatformAccount } from './admin-account-reader.port';
 import { CreateSessionInput } from './auth-session-store.port';
 
 export interface LoginAttempt {
@@ -13,7 +13,15 @@ export interface SuccessfulLogin {
   readonly session: CreateSessionInput;
 }
 
+export interface PlatformLogin {
+  readonly attempt: LoginAttempt;
+  readonly username: string;
+  readonly account: PlatformAccount;
+  readonly session: CreateSessionInput;
+}
+
 export interface LoginAttemptTrackerPort {
+  completePlatformLogin(input: PlatformLogin): Promise<void>;
   reserve(input: {
     identifierHash: Buffer;
     ipHash: Buffer;

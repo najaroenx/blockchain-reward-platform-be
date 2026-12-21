@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
-import { BearerAuthGuard } from '../auth/presentation/guards/bearer-auth.guard';
 import { registerException } from '../common/http/exception-registry';
 import { OperationHistoryUseCase } from './application/operation-history.use-case';
 import {
@@ -22,7 +21,6 @@ registerException(OperationSessionInvalid, 401, 'UNAUTHENTICATED');
   controllers: [OperationsController],
   providers: [
     OperationsReadGuard,
-    BearerAuthGuard,
     { provide: OperationReader, useClass: SqlOperationReader },
     {
       provide: OperationHistoryUseCase,

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 export enum HashPrefix {
   OP = 'op',
+  DEPOSIT = 'dep',
   OBX = 'obx',
   IK = 'ik',
   LISTING = 'lst',

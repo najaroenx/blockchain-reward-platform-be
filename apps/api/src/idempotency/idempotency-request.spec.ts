@@ -2,6 +2,7 @@ import {
   InvalidIdempotencyKeyException,
   MissingIdempotencyKeyException,
 } from './idempotency.exceptions';
+import { IdempotencyOperation } from './idempotency-scope';
 import {
   IDEMPOTENCY_TTL_MS,
   idempotencyFingerprint,
@@ -54,7 +55,8 @@ describe('idempotency-request', () => {
       const now = new Date('2026-12-17T00:00:00.000Z');
       const prepared = prepareIdempotency({
         key: '11111111-2222-3333-4444-555555555555',
-        scope: 'merchant:mch_1',
+        actor: { kind: 'MERCHANT', id: 'mch_1' },
+        operation: IdempotencyOperation.CREATE_LISTING,
         payload: { unitPrice: '100' },
         now,
       });

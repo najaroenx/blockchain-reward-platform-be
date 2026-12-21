@@ -8,7 +8,7 @@ import {
   CreateSessionInput,
   RotateSessionInput,
 } from '../application/ports/auth-session-store.port';
-import { ActorKind } from '../../common/domain/enums';
+
 import { HashPrefix, recordId, sha256Hex } from '../../common/hash.util';
 import { toStoredSession } from './mappers/stored-session.mapper';
 
@@ -33,11 +33,13 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
   async create(
     input: CreateSessionInput,
     manager: EntityManager,
+    kind: 'PLATFORM_ADMIN' | 'MERCHANT_ADMIN' = 'MERCHANT_ADMIN',
   ): Promise<void> {
     await manager.withRepository(this.sessions).insert({
       id: input.sessionId,
-      subjectKind: ActorKind.MERCHANT_ADMIN,
-      merchantAdminId: input.adminId,
+      subjectKind: kind,
+      merchantAdminId: kind === 'MERCHANT_ADMIN' ? input.adminId : null,
+      platformAdminId: kind === 'PLATFORM_ADMIN' ? input.adminId : null,
       customerId: null,
       familyId: input.familyId,
       refreshTokenHash: sha256Hex(input.refreshToken),
@@ -51,7 +53,7 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
     });
     await this.recordEvent(
       'LOGIN_OK',
-      'MERCHANT_ADMIN',
+      kind,
       input.adminId,
       input.sessionId,
       input.ipHash,
@@ -123,7 +125,7 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
       await this.recordRevokeEvent(
         reason,
         first.subjectKind,
-        first.merchantAdminId ?? first.customerId,
+        first.platformAdminId ?? first.merchantAdminId ?? first.customerId,
       );
     }
     return rows.length;
@@ -138,13 +140,22 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
     await this.recordRevokeEvent(
       reason,
       row.subjectKind,
-      row.merchantAdminId ?? row.customerId,
+      row.platformAdminId ?? row.merchantAdminId ?? row.customerId,
     );
   }
 
-  async revokeAllForAdmin(adminId: string, reason: string): Promise<number> {
+  async revokeAllForAdmin(
+    adminId: string,
+    reason: string,
+    platform = false,
+  ): Promise<number> {
     const rows = await this.sessions.find({
-      where: { merchantAdminId: adminId, revokedAt: IsNull() },
+      where: {
+        ...(platform
+          ? { platformAdminId: adminId }
+          : { merchantAdminId: adminId }),
+        revokedAt: IsNull(),
+      },
     });
     const now = new Date();
     for (const row of rows) {
@@ -153,15 +164,24 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
     }
     if (rows.length > 0) {
       await this.sessions.save(rows);
-      await this.recordRevokeEvent(reason, 'MERCHANT_ADMIN', adminId);
+      await this.recordRevokeEvent(
+        reason,
+        platform ? 'PLATFORM_ADMIN' : 'MERCHANT_ADMIN',
+        adminId,
+      );
     }
     return rows.length;
   }
 
-  async listLiveForAdmin(adminId: string): Promise<readonly StoredSession[]> {
+  async listLiveForAdmin(
+    adminId: string,
+    platform = false,
+  ): Promise<readonly StoredSession[]> {
     const rows = await this.sessions.find({
       where: {
-        merchantAdminId: adminId,
+        ...(platform
+          ? { platformAdminId: adminId }
+          : { merchantAdminId: adminId }),
         revokedAt: IsNull(),
         expiresAt: MoreThan(new Date()),
       },

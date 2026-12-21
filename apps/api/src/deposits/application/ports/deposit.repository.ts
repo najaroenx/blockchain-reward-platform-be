@@ -1,29 +1,15 @@
-import { z } from 'zod';
 import { VerifiedToken } from '../../../auth/application/ports/token-verifier.port';
+import { PreparedIdempotency } from '../../../idempotency/idempotency-request';
 import { DepositStatus } from '../../domain/deposit';
-import { PaymentInstructions } from './deposit-payments.port';
 
-const depositCreatedFields = {
-  depositId: z.string(),
-  amountSatang: z.string(),
-  amountBase: z.string(),
-  expiresAt: z.iso.datetime(),
+export type ManualDeposit = {
+  depositId: string;
+  merchantId: string;
+  amountSatang: string;
+  amountBase: string;
+  status: 'CONFIRMED';
+  confirmedAt: string;
 };
-
-export const depositCreatedSchema = z.discriminatedUnion('status', [
-  z.strictObject({
-    ...depositCreatedFields,
-    status: z.literal('PENDING_PAYMENT'),
-    paymentUrl: z.url(),
-  }),
-  z.strictObject({
-    ...depositCreatedFields,
-    status: z.literal('CONFIRMED'),
-    paymentUrl: z.null(),
-  }),
-]);
-
-export type DepositCreated = z.infer<typeof depositCreatedSchema>;
 
 export interface DepositView {
   depositId: string;
@@ -47,30 +33,16 @@ export interface DepositView {
   } | null;
 }
 
-export interface DepositRequest {
+export interface DepositRequest extends PreparedIdempotency {
   readonly identity: VerifiedToken;
-  readonly idempotencyKey: string;
-  readonly amountSatang: string;
-  readonly fingerprint: string;
-}
-
-export interface DepositCheckout extends DepositRequest {
   readonly merchantId: string;
-  readonly depositId: string;
-  readonly provider: string;
-  readonly preparePayment: () => Promise<PaymentInstructions>;
-}
-
-export interface DepositCreation {
-  readonly body: DepositCreated;
-  readonly replayed: boolean;
+  readonly amountSatang: string;
 }
 
 export abstract class DepositRepository {
-  abstract lookup(
+  abstract create(
     request: DepositRequest,
-  ): Promise<{ merchantId: string; saved: DepositCreated | null }>;
-  abstract create(checkout: DepositCheckout): Promise<DepositCreation>;
+  ): Promise<{ body: ManualDeposit; replayed: boolean }>;
   abstract find(
     identity: VerifiedToken,
     depositId: string,
