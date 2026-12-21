@@ -13,6 +13,8 @@
     "^@app/logging$": "<rootDir>/../../../libs/logging/src",
     "^@app/logging/(.*)$": "<rootDir>/../../../libs/logging/src/$1",
     "^@app/database$": "<rootDir>/../../../libs/database/src",
-    "^@app/database/(.*)$": "<rootDir>/../../../libs/database/src/$1"
+    "^@app/database/(.*)$": "<rootDir>/../../../libs/database/src/$1",
+    "^@app/contracts$": "<rootDir>/../../../libs/contracts/src",
+    "^@app/contracts/(.*)$": "<rootDir>/../../../libs/contracts/src/$1"
   }
 }

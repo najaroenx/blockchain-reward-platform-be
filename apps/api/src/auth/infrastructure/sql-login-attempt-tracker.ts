@@ -17,7 +17,7 @@ import {
   LoginAttemptTrackerPort,
   SuccessfulLogin,
 } from '../application/ports/login-attempt-tracker.port';
-import { hashHex, recordId } from './hash.util';
+import { HashPrefix, hashHex, recordId } from '../../common/hash.util';
 import { SqlAdminAccountReader } from './sql-admin-account-reader';
 import { SqlAuthSessionStore } from './sql-auth-session-store';
 
@@ -80,7 +80,7 @@ export class SqlLoginAttemptTracker implements LoginAttemptTrackerPort {
           identifierHash: identifier,
           lockedUntil: MoreThan(new Date(now)),
         });
-        const id = recordId('la');
+        const id = recordId(HashPrefix.LOGIN_ATTEMPT);
         await attempts.insert({
           id,
           identifierHash: identifier,

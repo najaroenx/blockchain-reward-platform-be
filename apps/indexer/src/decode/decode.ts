@@ -1,16 +1,18 @@
+import {
+  CouponAbi,
+  MarketplaceAbi,
+  MarketplaceUpgradeableAbi,
+  ThbAbi,
+  VaultAbi,
+} from '@app/contracts';
 import { Indexed, Interface, ParamType } from 'ethers';
-import Coupon = require('../../../../legacy-python/src/marketplace/infrastructure/blockchain/abi/Coupon.json');
-import Marketplace = require('../../../../legacy-python/src/marketplace/infrastructure/blockchain/abi/Marketplace.json');
-import MarketplaceUpgradeable = require('../../../../legacy-python/src/marketplace/infrastructure/blockchain/abi/MarketplaceUpgradeable.json');
-import THB = require('../../../../legacy-python/src/marketplace/infrastructure/blockchain/abi/THB.json');
-import Vault = require('../../../../legacy-python/src/marketplace/infrastructure/blockchain/abi/Vault.json');
 
 export const contractInterfaces = {
-  Coupon: new Interface(Coupon),
-  Marketplace: new Interface(Marketplace),
-  MarketplaceUpgradeable: new Interface(MarketplaceUpgradeable),
-  THB: new Interface(THB),
-  Vault: new Interface(Vault),
+  Coupon: new Interface(CouponAbi),
+  Marketplace: new Interface(MarketplaceAbi),
+  MarketplaceUpgradeable: new Interface(MarketplaceUpgradeableAbi),
+  THB: new Interface(ThbAbi),
+  Vault: new Interface(VaultAbi),
 };
 
 export const contractAbis = Object.keys(contractInterfaces) as ContractAbi[];

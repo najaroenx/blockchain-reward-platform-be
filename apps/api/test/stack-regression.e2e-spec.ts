@@ -286,7 +286,7 @@ postgresSuite('Stack regression (local disposable PostgreSQL)', () => {
       .set('Authorization', authorization)
       .expect(200);
     const accepted = await request(app.getHttpServer())
-      .post('/v1/point-types')
+      .post('/api/v1/point-types')
       .set('Authorization', authorization)
       .set('Idempotency-Key', randomUUID())
       .send({ name: 'Regression Points', symbol: 'REG', decimals: 18 })

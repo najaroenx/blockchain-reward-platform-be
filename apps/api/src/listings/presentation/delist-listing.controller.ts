@@ -1,33 +1,56 @@
-import { Controller, Delete, HttpCode, Param } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Headers,
+  Param,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiHeader, ApiTags } from '@nestjs/swagger';
+import { Response } from 'express';
+import { VerifiedToken } from '../../auth/application/ports/token-verifier.port';
+import { CurrentAuthContext } from '../../auth/presentation/decorators/current-subject.decorator';
+import { BearerAuthGuard } from '../../auth/presentation/guards/bearer-auth.guard';
+import { DelistListingUseCase } from '../application/delist-listing.use-case';
 import { DelistListingResponseDto } from './dto/delist-listing-response.dto';
 
 /**
- * Route name/shape only, from the FEAT-09 (Delist) dev pack — mocked
- * response, no application/domain/infrastructure wiring yet.
- *
- * The dev pack's two-step choreography ("cancelListing" then
- * "releaseFromVault", stepCount: 2) does not match the real contract:
- * `Marketplace.delistCoupon(uint256 listingId)` (contracts/Marketplace.sol)
- * is a single synchronous call signed directly by the seller's own wallet
- * — `_validateDelisting` only checks `listing.active` and
- * `listing.seller == msg.sender`, no Vault involvement at all. Neither
- * `cancelListing` nor `releaseFromVault` exist anywhere in the contract
- * repo. Kept separate from ListingsController (the real, already-shipped
- * read side) and from CreateListingController, one controller per
- * endpoint matching the merchants/operations precedent.
+ * FEAT-09 (Delist) — skeleton wired to DelistListingUseCase.
+ * `Marketplace.delistCoupon(uint256 listingId)` is a single step signed by
+ * the seller's wallet.
  */
+@ApiTags('Listings')
+@ApiBearerAuth()
 @Controller('api/v1/listings')
+@UseGuards(BearerAuthGuard)
 export class DelistListingController {
+  constructor(private readonly delistListingUseCase: DelistListingUseCase) {}
+
   @Delete(':listingId')
-  @HttpCode(202)
-  delistListing(
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    schema: { type: 'string', minLength: 8, maxLength: 255 },
+  })
+  async delistListing(
     @Param('listingId') listingId: string,
-  ): DelistListingResponseDto {
-    const mock = new DelistListingResponseDto();
-    mock.listingId = listingId;
-    mock.status = 'ACTIVE';
-    mock.operationId = 'op_8f2a41';
-    mock.stepCount = 2;
-    return mock;
+    @CurrentAuthContext() auth: VerifiedToken,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<DelistListingResponseDto> {
+    const result = await this.delistListingUseCase.execute({
+      idempotencyKey,
+      subject: auth.subject,
+      sessionId: auth.sessionId,
+      listingId,
+    });
+    response.status(result.httpStatus);
+    response.setHeader('Location', `/api/v1/operations/${result.operationId}`);
+    const dto = new DelistListingResponseDto();
+    dto.listingId = result.body.listingId;
+    dto.status = result.body.status;
+    dto.operationId = result.body.operationId;
+    dto.stepCount = result.body.stepCount;
+    return dto;
   }
 }

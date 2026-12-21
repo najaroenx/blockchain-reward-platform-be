@@ -1,29 +1,48 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
-  ArrayMaxSize,
-  ArrayMinSize,
-  ArrayUnique,
+  IsInt,
+  IsNotEmpty,
   IsNumberString,
+  IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
 } from 'class-validator';
 
-/**
- * Shape only, from the FEAT-08 (List on Marketplace) dev pack's
- * `CreateListingRequest` schema — not wired to a real use-case yet (see
- * create-listing.controller.ts).
- */
 export class CreateListingRequestDto {
+  @ApiProperty({ example: 'ct_seed01', maxLength: 64 })
   @IsString()
+  @IsNotEmpty()
   @MaxLength(64)
   couponTypeId: string;
 
+  @ApiProperty({
+    example: '80000000000000000000',
+    description: 'Positive uint256 decimal string in base units (18 decimals).',
+  })
   @IsNumberString()
   @MaxLength(78)
   unitPrice: string;
 
-  @ArrayMinSize(1)
-  @ArrayMaxSize(500)
-  @ArrayUnique()
-  @IsString({ each: true })
-  couponCodeIds: string[];
+  @ApiProperty({ example: 2, minimum: 1, maximum: 500 })
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  quantity: number;
+
+  /**
+   * Optional: omit for Seller primary THB listings (Vault-escrowed);
+   * set to a LIVE `point_type.id` for Marketer / secondary Point listings.
+   */
+  @ApiPropertyOptional({
+    example: 'pt_seed01',
+    description:
+      'Omit for THB settlement; set to a LIVE pointTypeId for Point ERC-20 settlement.',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  pointTypeId?: string;
 }
