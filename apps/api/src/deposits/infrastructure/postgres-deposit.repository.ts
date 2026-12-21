@@ -16,7 +16,7 @@ import {
   DepositRepository,
   DepositView,
 } from '../application/ports/deposit.repository';
-import { depositStatuses, satangToBase } from '../domain/deposit';
+import { depositStatuses, satangToBaht, satangToBase } from '../domain/deposit';
 
 const depositRowSchema = z.object({
   id: z.string(),
@@ -68,7 +68,9 @@ export class PostgresDepositRepository extends DepositRepository {
           if (BigInt(amountSatang) < min || BigInt(amountSatang) > max)
             throw new DepositError(
               'VALIDATION_FAILED',
-              `Amount must be between ${min} and ${max} satang.`,
+              `Amount must be between ${satangToBaht(min)} and ${satangToBaht(
+                max,
+              )} THB.`,
             );
           const [merchant] = await db.query<{ status: string }[]>(
             'SELECT status FROM merchant WHERE id=$1 FOR SHARE',

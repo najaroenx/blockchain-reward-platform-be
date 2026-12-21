@@ -61,8 +61,8 @@ export class DepositViewResponseDto {
   @ApiProperty()
   depositId: string;
 
-  @ApiProperty()
-  amountSatang: string;
+  @ApiProperty({ example: '100.50', description: 'Amount in THB' })
+  amount: string;
 
   @ApiProperty()
   amountBase: string;

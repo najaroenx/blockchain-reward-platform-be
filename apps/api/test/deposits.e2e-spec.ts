@@ -67,7 +67,7 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
   const actors = [merchant, other, limitedMerchant, separateMerchant];
   const platformId = 'plat_' + randomUUID();
   const username = 'test-' + randomUUID();
-  const payload = { merchantId: merchant.merchantId, amountSatang: '10050' };
+  const payload = { merchantId: merchant.merchantId, amount: '100.50' };
   let accessToken: string;
   function platformLogin(pass = password) {
     return request(app.getHttpServer())
@@ -177,14 +177,15 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
     const confirmedAt = new Date().toISOString();
     const receipt = {
       depositId,
-      ...payload,
+      merchantId: payload.merchantId,
+      amountSatang: '10050',
       amountBase,
       status: 'CONFIRMED',
       confirmedAt,
     };
     const fingerprint = hash(
       JSON.stringify({
-        amountSatang: payload.amountSatang,
+        amountSatang: '10050',
         merchantId: payload.merchantId,
       }),
     );
@@ -211,11 +212,17 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
       ]);
     const before = await count();
     for (const route of [path, alias]) {
-      await submit(accessToken, key, payload, route).expect(200, receipt);
+      await submit(accessToken, key, payload, route).expect(200, {
+        ...payload,
+        depositId,
+        amountBase,
+        status: receipt.status,
+        confirmedAt,
+      });
     }
     await submit(accessToken, key, {
       ...payload,
-      amountSatang: '10051',
+      amount: '100.51',
     }).expect(409);
     expect(await count()).toEqual(before);
   });
@@ -237,6 +244,10 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
       confirmedAt: expect.any(String),
       status: 'CONFIRMED',
     });
+    await submit(accessToken, key, { ...payload, amount: '100.5' }).expect(
+      200,
+      body,
+    );
     for (const result of results) expect(result.body).toEqual(body);
     expect(
       await db.query(
@@ -255,7 +266,7 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
     ]);
     await submit(accessToken, key, {
       ...payload,
-      amountSatang: '10051',
+      amount: '100.51',
     }).expect(409);
     await submit(accessToken, key, {
       ...payload,
@@ -314,7 +325,7 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
       .expect(({ body: view }) =>
         expect(view).toMatchObject({
           confirmedAt: body.confirmedAt,
-          amountSatang: payload.amountSatang,
+          amount: payload.amount,
           verification: {
             operatorId: platformId,
             merchantId: merchant.merchantId,
@@ -405,10 +416,23 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
   it('rejects invalid amounts, untrusted fields and unavailable merchants', async () => {
     await request(app.getHttpServer()).post(path).send(payload).expect(401);
     await submit(accessToken, 'bad').expect(400);
-    for (const amountSatang of ['1999', '5000001', '03000', 10050, '1.5'])
+    await submit(accessToken, randomUUID(), {
+      merchantId: payload.merchantId,
+      amountSatang: '10050',
+    }).expect(400);
+    for (const amount of [
+      '19.99',
+      '50000.01',
+      '03000',
+      100.5,
+      '20.009',
+      '2e2',
+      '0',
+      '-20',
+    ])
       await submit(accessToken, randomUUID(), {
         ...payload,
-        amountSatang,
+        amount,
       }).expect(400);
     await submit(accessToken, randomUUID(), {
       ...payload,
@@ -426,10 +450,10 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
       ...payload,
       merchantId: separateMerchant.merchantId,
     }).expect(403);
-    for (const amountSatang of ['2000', '5000000'])
+    for (const amount of ['20', '50000.00'])
       await submit(accessToken, randomUUID(), {
         ...payload,
-        amountSatang,
+        amount,
       }).expect(201);
   });
   it('shares limits across routes but allows replay', async () => {
@@ -451,6 +475,16 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
       app,
       new DocumentBuilder().build(),
     );
+    expect(spec.paths[path].post?.requestBody).toMatchObject({
+      content: {
+        'application/json': {
+          schema: {
+            required: ['merchantId', 'amount'],
+            properties: { amount: { type: 'string', example: '100.50' } },
+          },
+        },
+      },
+    });
     expect(spec.paths[path].post?.responses).toMatchObject({
       '200': {},
       '201': {},

@@ -4,8 +4,8 @@ export class DepositCreatedResponseDto {
   @ApiProperty({ example: 'dep_example' })
   depositId: string;
 
-  @ApiProperty({ example: '10050' })
-  amountSatang: string;
+  @ApiProperty({ example: '100.50', description: 'Amount in THB' })
+  amount: string;
 
   @ApiProperty({ example: '100500000000000000000' })
   amountBase: string;

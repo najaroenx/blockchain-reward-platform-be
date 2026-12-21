@@ -68,7 +68,7 @@
         "url": "{{baseUrl}}/v1/deposits",
         "body": {
           "mode": "raw",
-          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amountSatang\": \"10050\"}",
+          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amount\": \"100.50\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -94,7 +94,7 @@
               "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
               "const deposit = pm.response.json();",
               "pm.test('Exact requested amount', () => {",
-              "  pm.expect(deposit.amountSatang).to.eql('10050');",
+              "  pm.expect(deposit.amount).to.eql('100.50');",
               "  pm.expect(deposit.amountBase).to.eql('100500000000000000000');",
               "});",
               "pm.test('Manual confirmation recorded', () => {",
@@ -129,7 +129,7 @@
         "url": "{{baseUrl}}/v1/deposits",
         "body": {
           "mode": "raw",
-          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amountSatang\": \"10050\"}",
+          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amount\": \"100.50\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -201,7 +201,7 @@
         "url": "{{baseUrl}}/v1/deposits",
         "body": {
           "mode": "raw",
-          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amountSatang\": \"10051\"}",
+          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amount\": \"100.51\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -243,7 +243,7 @@
         "url": "{{baseUrl}}/v1/deposits",
         "body": {
           "mode": "raw",
-          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amountSatang\": \"1999\"}",
+          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amount\": \"19.99\"}",
           "options": {
             "raw": {
               "language": "json"

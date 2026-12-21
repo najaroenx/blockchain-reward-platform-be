@@ -4,6 +4,8 @@
 
 **แอดมินระบบเลือกร้าน ระบุยอด และยืนยันครั้งเดียว** ระบบบันทึก CONFIRMED แล้วตรวจหลักฐานและสร้างงานอัตโนมัติ ร้านเห็น MINTED หลัง finality และบันทึกบัญชี ไม่มี checkout หรือ webhook ของ PSP และไม่มีขั้นอนุมัติซ้ำ
 
+**สิทธิ์แอดมิน** เติมเงินและดูประวัติได้ เมื่อยืนยันแล้วแก้ไข ยกเลิก หักคืน หรือสั่ง Burn ไม่ได้ [BE-0805](https://github.com/najaroenx/blockchain-reward-platform/issues/264) อยู่นอกขอบเขตปัจจุบัน
+
 ## สถานะในเครื่อง
 
 - [การล็อกอินและการเติมโดยแอดมิน](thb-deposits.md) ใช้ PLATFORM_ADMIN กับ session ของระบบเดิม เก็บเฉพาะรหัสผ่านแบบแฮชในฐานข้อมูล
@@ -19,7 +21,7 @@
 |---|---|---|
 | HTTP | [ตัวอย่าง CreateListingController](../apps/api/src/listings/presentation/create-listing.controller.ts), BearerAuthGuard, CurrentAuthContext และ DTO ของ NestJS | แยกคำสั่งเติมเงินของแอดมินจาก GET ของร้าน ให้ controller รับข้อมูลและส่งผล HTTP |
 | สิทธิ์ | [AuthService](../apps/api/src/auth/application/auth.service.ts) และ session store | ตรวจบทบาทและ session ก่อนอ่านผล replay ทุกครั้ง แยกผู้ทำรายการออกจาก merchantId ผู้รับ |
-| จำนวนเงิน | [amountSatangSchema และ satangToBase](../apps/api/src/deposits/domain/deposit.ts) กับวงเงินที่ตั้งค่าไว้ | คำนวณยอดจากสตางค์ครั้งเดียว ไม่รับ amountBase จากผู้เรียก |
+| จำนวนเงิน | [bahtToSatangSchema และ satangToBase](../apps/api/src/deposits/domain/deposit.ts) กับวงเงินที่ตั้งค่าไว้ | คำนวณยอดจากสตางค์ครั้งเดียว ไม่รับ amountBase จากผู้เรียก |
 | ป้องกันคำขอซ้ำ | [prepareIdempotency](../apps/api/src/idempotency/idempotency-request.ts) และ [IdempotencyService.execute](../apps/api/src/idempotency/idempotency.service.ts) | ใช้ scope ของผู้ทำรายการและคำสั่ง ใส่ร้านและยอดใน fingerprint เพื่อให้ key เดิมที่เปลี่ยนร้านได้ 409 เพิ่มการบันทึก depositId ที่ entity มีอยู่แล้วโดยคงพฤติกรรม operationId ของผู้ใช้อื่น |
 | ฐานข้อมูล | [PostgresDepositRepository](../apps/api/src/deposits/infrastructure/postgres-deposit.repository.ts) และ EntityManager ที่ได้จาก execute | ให้การตรวจสิทธิ์ จองคีย์ ตรวจโควตา สร้างรายการ บันทึกหลักฐาน และเก็บผลอยู่ใน transaction เดียว หลีกเลี่ยง transaction ซ้อน |
 | Regression | [HTTP tests เดิม](../apps/api/test/deposits.e2e-spec.ts) และชุดทดสอบของผู้เรียก service ร่วม | ตรวจคำสั่งพร้อมกัน การย้อนธุรกรรม การอ่านประวัติเดิม และผล replay ของฟีเจอร์อื่นที่ใช้ operationId |
@@ -35,7 +37,7 @@
 ### ขอบเขต Sprint 5
 
 - ตรวจตัวตนและสิทธิ์เติมเงินของแอดมินระบบจาก session ฝั่ง server แยกจาก MERCHANT_ADMIN ห้ามรับผู้ดำเนินการจาก request body ตรวจว่าร้านเป้าหมายมีอยู่และรับการเติมได้
-- ใช้จำนวนสตางค์เป็นสตริงจำนวนเต็มบวก แปลงเป็นหน่วยฐานด้วยตัวคูณ 10^16 ตรวจวงเงินที่ตั้งค่าได้ ค่าเดิม 20–50,000 บาทยังเป็นค่าชั่วคราว
+- รับ `amount` เป็นสตริงหน่วยบาท ทศนิยมไม่เกินสองตำแหน่ง แปลงเป็นสตางค์จำนวนเต็มและหน่วยฐานด้วยตัวคูณ 10^16 ตรวจวงเงินที่ตั้งค่าได้ ค่าเดิม 20–50,000 บาทยังเป็นค่าชั่วคราว
 - บันทึกผู้ดำเนินการ ร้าน ยอด เวลา และเลขอ้างอิงสำหรับตรวจย้อนหลัง พร้อมผลลัพธ์ของ Idempotency-Key ใน transaction เดียว เก็บข้อมูลต้นทางที่จำเป็นตั้งแต่ Sprint 5 เพื่อให้ #237 ตรวจต่อได้
 - คืนรหัสรายการ ยอด และสถานะให้ผู้เรียก ตรวจสิทธิ์การอ่านประวัติตามเจ้าของร้าน คงการอ่านประวัติเดิม แยกการสร้างรายการโดยแอดมินจากสิทธิ์ของร้านใน [PR #42](https://github.com/najaroenx/blockchain-reward-platform-be/pull/42)
 - ปรับ schema ด้วย migration ใหม่ให้รับหลักฐาน manual แทนข้อบังคับ webhook_id สำหรับรายการประเภทนี้ ห้ามสร้าง psp_webhook จำลองหรือเปิดช่องให้ยืนยันโดยไม่มีหลักฐาน
@@ -66,7 +68,7 @@
 - แยกการส่ง request ซ้ำด้วย Idempotency-Key จากการประมวลผล deposit เดิมซ้ำ ห้ามใช้หลักฐานเดียวกับหลายรายการ
 - ตรวจหารายการ CONFIRMED ที่ยังไม่มีงาน mint หลังระบบหยุดหรือเริ่มใหม่ ประสานกับตัวสร้างคิวใน #247 ให้มีผู้สร้างงานเพียงจุดเดียว
 - แยกประวัติ PSP และ mock เดิมจากรายการ manual ป้องกันการนำข้อมูลทดสอบไปออก THB จริง ปิดการรับผล PSP สำหรับเส้นทางนี้ งาน webhook และ HMAC เดิมอยู่นอกขอบเขต
-- ไม่สร้างยอดโดยตรง การแก้รายการหลัง mint แยกพิจารณาใน BE-0805
+- ไม่สร้างยอดโดยตรง
 
 ### เกณฑ์ตรวจรับ
 
@@ -93,7 +95,7 @@
 - จอง thb_mint เพียงจุดเดียวต่อ deposit สร้าง THB_MINT หนึ่ง operation หนึ่ง step และ outbox thb.mint.v1 กันงานซ้ำทั้งตอนเข้าคิวและก่อนเซ็น
 - ตรวจ chain ID, runtime hash, decimals และ owner ของ THB ใน image `95562169760e` ตามสัญญา `a07b11b`
 - เรียก mint(address,uint256) ในธุรกรรมเดียว บันทึก raw_tx ก่อน broadcast เมื่อ retry ให้ตรวจธุรกรรมเดิม รอ finality และตรวจหลักฐานบน chain ก่อนลง ledger
-- บันทึกเครดิตร้านและเดบิต ISSUANCE เท่ากัน อัปเดต balance และ MINTED ใน transaction เดียว การตีกลับอยู่ใน BE-0805
+- บันทึกเครดิตร้านและเดบิต ISSUANCE เท่ากัน อัปเดต balance และ MINTED ใน transaction เดียว
 
 ### เกณฑ์ตรวจรับ
 

@@ -125,7 +125,7 @@ localSuite('THB mint on local Hardhat and PostgreSQL', () => {
           .post('/v1/deposits')
           .set('Authorization', 'Bearer ' + login.body.accessToken)
           .set('Idempotency-Key', key)
-          .send({ merchantId: 'mch_thb', amountSatang: '10050' });
+          .send({ merchantId: 'mch_thb', amount: '100.50' });
       const key = randomUUID();
       const {
         body: { depositId },

@@ -38,14 +38,26 @@ import {
   DepositRateLimitedError,
 } from '../application/deposit.error';
 import { DepositsUseCase } from '../application/use-cases/deposits.use-case';
-import { amountSatangPattern, amountSatangSchema } from '../domain/deposit';
+import {
+  bahtPattern,
+  bahtToSatangSchema,
+  satangToBaht,
+} from '../domain/deposit';
 import { DepositCreatedResponseDto } from './dto/deposit-created-response.dto';
 import { DepositViewResponseDto } from './dto/deposit-view-response.dto';
 
 const requestSchema = z.strictObject({
   merchantId: z.string().trim().min(1).max(128),
-  amountSatang: amountSatangSchema,
+  amount: bahtToSatangSchema,
 });
+// Keep persisted receipts and idempotency fingerprints in integer satang.
+function publicDeposit<T extends { amountSatang: string }>({
+  amountSatang,
+  ...fields
+}: T) {
+  return { ...fields, amount: satangToBaht(amountSatang) };
+}
+
 const keyHeader = 'Idempotency-Key';
 const statusByError: Record<DepositErrorCode, number> = {
   VALIDATION_FAILED: 400,
@@ -93,13 +105,14 @@ export class DepositsController {
     schema: {
       type: 'object',
       additionalProperties: false,
-      required: ['merchantId', 'amountSatang'],
+      required: ['merchantId', 'amount'],
       properties: {
         merchantId: { type: 'string', example: 'mch_example' },
-        amountSatang: {
+        amount: {
           type: 'string',
-          example: '10050',
-          pattern: amountSatangPattern.source,
+          example: '100.50',
+          description: 'THB as a decimal string with up to two decimal places.',
+          pattern: bahtPattern.source,
         },
       },
     },
@@ -130,16 +143,16 @@ export class DepositsController {
       throw asHttpError(
         new DepositError(
           'VALIDATION_FAILED',
-          'Provide merchantId and a positive integer string amountSatang.',
+          'Provide merchantId and a positive THB amount as a string with up to two decimal places.',
         ),
       );
     try {
       const result = await this.deposits.create(identity, key, {
         merchantId: request.data.merchantId,
-        amountSatang: request.data.amountSatang,
+        amountSatang: request.data.amount,
       });
       response.status(result.replayed ? 200 : 201);
-      return result.body;
+      return publicDeposit(result.body);
     } catch (error) {
       if (error instanceof DepositRateLimitedError) {
         response.setHeader('Retry-After', error.retryAfterSeconds);
@@ -164,7 +177,7 @@ export class DepositsController {
     @Param('depositId') depositId: string,
   ) {
     try {
-      return await this.deposits.get(identity, depositId);
+      return publicDeposit(await this.deposits.get(identity, depositId));
     } catch (error) {
       throw asHttpError(error);
     }

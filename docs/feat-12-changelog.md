@@ -1,5 +1,15 @@
 # FEAT-12 · ประวัติการเปลี่ยนขอบเขต
 
+## ขอบเขตปัจจุบัน · แอดมินเติมได้อย่างเดียว
+
+คำสั่งเปลี่ยนยอดที่ `PLATFORM_ADMIN` ทำได้ใน FEAT-12 คือเติม THB ให้ร้านเท่านั้น แอดมินยังดูประวัติได้ เมื่อยืนยันแล้วจะเปลี่ยนร้าน แก้ยอด ยกเลิก หักคืน หรือสั่ง Burn ผ่านระบบฝากเงินไม่ได้
+
+[BE-0805 · #264](https://github.com/najaroenx/blockchain-reward-platform/issues/264) อยู่นอกขอบเขตปัจจุบัน ทั้งการตีกลับและคิวตรวจยอดจาก PSP เก็บประวัติการตีกลับเดิมไว้อ่านย้อนหลัง การตรวจหลักฐานก่อน Mint และการติดตามธุรกรรมที่ล้มเหลวยังเป็นงานของ BE-0803 และ BE-0804
+
+### จำนวนเงินที่รับและแสดงผ่าน API
+
+POST และ GET ใช้ `amount` เป็นสตริงหน่วยบาท เช่น `"100.50"` แทน `amountSatang` ผู้เรียกเดิมต้องแปลง 10050 สตางค์เป็น 100.50 บาทก่อนส่ง ระบบยังเก็บหลักฐานและคำนวณ fingerprint จากสตางค์จำนวนเต็มเพื่อให้คำขอเดิมใช้คีย์ซ้ำได้
+
 ## ส่งต่องาน FEAT-12 จาก [PR #42](https://github.com/najaroenx/blockchain-reward-platform-be/pull/42)
 
 แอดมินระบบเลือกร้าน ระบุยอด และยืนยันครั้งเดียว ไม่มีผู้อนุมัติรอบสอง ใช้ตารางนี้เป็นจุดเริ่มต้นเมื่อแก้ flow เติม THB ส่วน checkout และ webhook ในแผนเดิมเป็นประวัติ
@@ -12,7 +22,7 @@
 
 ### ก่อนทำงานต่อ
 
-- หากยอดยังไม่เข้า ให้เริ่มจาก depositId ตรวจ verification.rejection แล้วตาม operation และ tx_hash ด้วย [คู่มือตรวจคิว](thb-deposits.md#verification-and-recovery) หากสถานะเป็น CHAIN_REVERTED ให้เก็บหลักฐานและการจองเดิมไว้ตรวจสอบ การตีกลับหลัง mint อยู่ใน BE-0805
+- หากยอดยังไม่เข้า ให้เริ่มจาก depositId ตรวจ verification.rejection แล้วตาม operation และ tx_hash ด้วย [คู่มือตรวจคิว](thb-deposits.md#verification-and-recovery) หากสถานะเป็น CHAIN_REVERTED ให้เก็บหลักฐานและการจองเดิมไว้ตรวจสอบ สถานะนี้หมายถึงธุรกรรม Mint ล้มเหลว
 - [PR #45](https://github.com/najaroenx/blockchain-reward-platform-be/pull/45) เป็นฐานของ Worker รุ่นก่อน โค้ดที่ปรับแล้วอยู่ใน #42 ระวังการนำเงื่อนไข psp_webhook หรือ isMinter() จากรุ่นนั้นกลับมา
 - [วิธีเปิด Sandbox และทดสอบ](thb-deposits.md#sandbox-minting) ใช้ migrations ถึง 0037 และส่งค่าเปิดใช้งานให้ Worker กับ Indexer แยกกัน การทดสอบใช้ binary ของ branch นี้บน image ชั่วคราว ต้องรวม binary, migrations และค่าเริ่มระบบใน image รอบถัดไปก่อนใช้งาน
 - [ขอบเขตและผลตรวจรับราย Sprint](feat-12-todo.md) · [SQL acceptance](../apps/api/test/sql/feat12_acceptance.sql) · [ทดสอบตั้งแต่ login ถึง ledger](../apps/worker/test/thb-mint-chain.e2e-spec.ts)

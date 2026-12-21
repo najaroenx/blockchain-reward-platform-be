@@ -1,5 +1,7 @@
 # Manual THB deposits in development
 
+Platform admins can create deposits and read their history. Once confirmed, the merchant and amount are fixed. Admin cancellation, reversal, deduction and burn are outside FEAT-12. Historical reversal data remains readable.
+
 Apply migrations to the development database with `npm run migration:run`. Create a platform account once. The seed accepts a password from standard input and stores an Argon2id hash. It refuses non-local databases, non-development environments and changes to existing credentials.
 
 ```zsh
@@ -14,11 +16,13 @@ Use a separate, disposable database when running the [Postman collection](../pos
 2. POST `/v1/deposits` with a fresh `Idempotency-Key` of 8–255 characters and the following JSON.
 
 ```json
-{"merchantId":"mch_example","amountSatang":"10050"}
+{"merchantId":"mch_example","amount":"100.50"}
 ```
 
-3. Expect HTTP 201 and a CONFIRMED deposit containing the generated depositId, merchantId, amountSatang, amountBase and confirmedAt. The depositId is the manual reference. The authenticated platform administrator is recorded in confirmed_by. This step creates no webhook, mint or ledger entry.
-4. Repeat the same request for HTTP 200 and the saved confirmation. A different merchant or amount under the same administrator and key returns 409. The default limits are 2,000 to 5,000,000 satang and 20 new deposits per merchant per rolling minute. A 429 includes Retry-After.
+Send `amount` as a string in baht with up to two decimal places. The API returns two decimal places on creation, replay and lookup. For example, `"100.5"` and `"100.50"` represent the same amount. Clients migrating from `amountSatang` must convert units before renaming the field. Sending `"10050"` as `amount` means 10,050 baht.
+
+3. Expect HTTP 201 and a CONFIRMED deposit containing the generated depositId, merchantId, amount, amountBase and confirmedAt. The depositId is the manual reference. The authenticated platform administrator is recorded in confirmed_by. This step creates no webhook, mint or ledger entry.
+4. Repeat the same request for HTTP 200 and the saved confirmation. A different merchant or amount under the same administrator and key returns 409. The default limits are 20.00 to 50,000.00 THB and 20 new deposits per merchant per rolling minute. A 429 includes Retry-After.
 5. GET `/v1/deposits/{depositId}` with a platform token or a token from the recipient merchant. Other merchants get 404. Both deposit routes also accept the `/api/v1` prefix. Merchant tokens cannot create deposits.
 6. POST `/api/v1/auth/logout` with the bearer token. The session can no longer read or replay a deposit.
 
