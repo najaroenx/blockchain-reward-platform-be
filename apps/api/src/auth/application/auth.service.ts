@@ -13,7 +13,10 @@ import {
   RefreshTokenRevokedException,
   SessionCompromisedException,
 } from './exceptions/auth.exceptions';
-import { AdminAccountReaderPort } from './ports/admin-account-reader.port';
+import {
+  AdminAccountReaderPort,
+  PlatformAccount,
+} from './ports/admin-account-reader.port';
 import { AuthSessionStorePort } from './ports/auth-session-store.port';
 import { LoginAttemptTrackerPort } from './ports/login-attempt-tracker.port';
 import { PasswordHasherPort } from './ports/password-hasher.port';
@@ -59,71 +62,100 @@ export class AuthService {
     ctx: LoginContext,
   ): Promise<LoginResult> {
     const emailNormalized = normalizeEmail(email);
-    // Hashed here, not passed in: lockout lookups must key on the same normalized form used
-    // to find the account, or a case/whitespace variant would dodge the lockout entirely.
-    const identifierHash = createHash('sha256')
-      .update(emailNormalized)
-      .digest();
-
-    const attempt = await this.attempts.reserve({
-      identifierHash,
-      ipHash: ctx.ipHash,
-    });
-
-    const account = await this.accounts.findByEmail(emailNormalized);
-
-    // Verify runs whether or not an account was found, against a dummy hash if not, so a
-    // missing email takes the same time as a wrong password (see DUMMY_PASSWORD_HASH).
-    const hashToCheck =
-      account !== null ? account.passwordHash : DUMMY_PASSWORD_HASH;
-    const passwordOk = await this.hasher.verify(hashToCheck, password);
-    if (account === null || !passwordOk || account.disabledAt !== null) {
-      await this.attempts.recordFailure(attempt);
-      throw new InvalidCredentialsException();
-    }
-
-    const sessionId = recordId(HashPrefix.SESSION);
-    const familyId = recordId(HashPrefix.FAMILY);
-    const refreshToken = newRefreshToken();
-    const expiresAt = new Date(Date.now() + REFRESH_TTL_SECONDS * 1000);
-    const subject: Subject = {
-      kind: ActorKind.MERCHANT_ADMIN,
-      id: account.id,
-      merchantId: account.merchantId,
-    };
-    let accessToken: string;
-    try {
-      accessToken = await this.signer.sign(
-        subject,
-        sessionId,
-        this.accessTokenTtlSeconds,
+    const { attempt, account, session, subject, accessToken } =
+      await this.authenticate(
+        emailNormalized,
+        password,
+        ctx,
+        () => this.accounts.findByEmail(emailNormalized),
+        (account) => ({
+          kind: ActorKind.MERCHANT_ADMIN,
+          id: account.id,
+          merchantId: account.merchantId,
+        }),
+        REFRESH_TTL_SECONDS,
       );
-    } catch (cause) {
-      throw new AuthUnavailableException(cause);
-    }
-
     const { merchantStatus } = await this.attempts.completeSuccess({
       attempt,
       emailNormalized,
       account,
-      session: {
-        sessionId,
-        adminId: account.id,
-        familyId,
-        refreshToken,
-        expiresAt,
-        userAgentHash: ctx.userAgentHash ?? null,
-        ipHash: ctx.ipHash,
-      },
+      session,
     });
 
     return {
       subject,
       merchantStatus,
       accessToken,
-      refreshToken,
+      refreshToken: session.refreshToken,
       expiresIn: this.accessTokenTtlSeconds,
     };
+  }
+
+  async loginPlatform(name: string, password: string, ctx: LoginContext) {
+    const username = name.trim().toLowerCase();
+    const { attempt, account, session, subject, accessToken } =
+      await this.authenticate(
+        'platform:' + username,
+        password,
+        ctx,
+        () => this.accounts.findByUsername(username),
+        (account) => ({
+          kind: ActorKind.PLATFORM_ADMIN,
+          id: account.id,
+          merchantId: null,
+        }),
+        this.accessTokenTtlSeconds,
+      );
+    await this.attempts.completePlatformLogin({
+      attempt,
+      username,
+      account,
+      session,
+    });
+    return { subject, accessToken, expiresIn: this.accessTokenTtlSeconds };
+  }
+
+  private async authenticate<T extends PlatformAccount>(
+    identifier: string,
+    password: string,
+    ctx: LoginContext,
+    load: () => Promise<T | null>,
+    buildSubject: (account: T) => Subject,
+    sessionSeconds: number,
+  ) {
+    const attempt = await this.attempts.reserve({
+      identifierHash: createHash('sha256').update(identifier).digest(),
+      ipHash: ctx.ipHash,
+    });
+    const account = await load();
+    const valid = await this.hasher.verify(
+      account?.passwordHash ?? DUMMY_PASSWORD_HASH,
+      password,
+    );
+    if (!account || !valid || account.disabledAt !== null) {
+      await this.attempts.recordFailure(attempt);
+      throw new InvalidCredentialsException();
+    }
+    const subject = buildSubject(account);
+    const session = {
+      sessionId: recordId(HashPrefix.SESSION),
+      adminId: account.id,
+      familyId: recordId(HashPrefix.FAMILY),
+      refreshToken: newRefreshToken(),
+      expiresAt: new Date(Date.now() + sessionSeconds * 1000),
+      userAgentHash: ctx.userAgentHash ?? null,
+      ipHash: ctx.ipHash,
+    };
+    try {
+      const accessToken = await this.signer.sign(
+        subject,
+        session.sessionId,
+        this.accessTokenTtlSeconds,
+      );
+      return { attempt, account, session, subject, accessToken };
+    } catch (cause) {
+      throw new AuthUnavailableException(cause);
+    }
   }
 
   async refresh(
@@ -210,15 +242,17 @@ export class AuthService {
   async revokeAllFor(
     adminId: string,
     reason = 'ADMIN_REVOKED',
+    platform = false,
   ): Promise<number> {
-    return this.sessions.revokeAllForAdmin(adminId, reason);
+    return this.sessions.revokeAllForAdmin(adminId, reason, platform);
   }
 
   async listSessions(
     adminId: string,
     currentSessionId: string,
+    platform = false,
   ): Promise<readonly SessionSummary[]> {
-    const live = await this.sessions.listLiveForAdmin(adminId);
+    const live = await this.sessions.listLiveForAdmin(adminId, platform);
     return live.map((s) => ({
       sessionId: s.id,
       current: s.id === currentSessionId,

@@ -26,7 +26,14 @@ export interface AuthSessionStorePort {
 
   revoke(sessionId: string, reason: string): Promise<void>;
 
-  revokeAllForAdmin(adminId: string, reason: string): Promise<number>;
+  revokeAllForAdmin(
+    adminId: string,
+    reason: string,
+    platform?: boolean,
+  ): Promise<number>;
 
-  listLiveForAdmin(adminId: string): Promise<readonly StoredSession[]>;
+  listLiveForAdmin(
+    adminId: string,
+    platform?: boolean,
+  ): Promise<readonly StoredSession[]>;
 }

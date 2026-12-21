@@ -6,11 +6,9 @@ import { ConfigService } from '@app/config';
 import * as request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
-import {
-  anonScopeForEmail,
-  canonicalJson,
-  sha256Hex,
-} from '../src/merchants/domain/merchant';
+import { anonScopeForEmail } from '../src/idempotency/idempotency-scope';
+import { canonicalJson } from '../src/idempotency/idempotency-request';
+import { sha256Hex } from '../src/common/hash.util';
 
 const route = '/api/v1/merchants';
 const password = 'fixture-only-password-123';
@@ -106,8 +104,11 @@ describe('Merchant signup (PostgreSQL e2e)', () => {
     const responses = await Promise.all(
       Array.from({ length: 20 }, () => signup(body, key)),
     );
-    const first = responses.find(({ status }) => status === 201)!;
-    expect(first).toBeDefined();
+    const first = responses.find(({ status }) => status === 201);
+    if (!first)
+      throw new Error(
+        'Expected a successful signup among concurrent requests.',
+      );
     for (const response of responses) {
       if (response.status === 201) {
         expect(response.body).toEqual(first.body);

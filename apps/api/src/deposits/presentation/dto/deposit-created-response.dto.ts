@@ -1,9 +1,21 @@
-/** Shape only, from the FEAT-12 dev pack's `DepositCreated` schema. */
+import { ApiProperty } from '@nestjs/swagger';
+
 export class DepositCreatedResponseDto {
+  @ApiProperty({ example: 'dep_example' })
   depositId: string;
+
+  @ApiProperty({ example: '10050' })
   amountSatang: string;
+
+  @ApiProperty({ example: '100500000000000000000' })
   amountBase: string;
-  status: string;
-  paymentUrl: string;
-  expiresAt: string;
+
+  @ApiProperty({ example: 'mch_example' })
+  merchantId: string;
+
+  @ApiProperty({ enum: ['CONFIRMED'] })
+  status: 'CONFIRMED';
+
+  @ApiProperty({ format: 'date-time' })
+  confirmedAt: string;
 }

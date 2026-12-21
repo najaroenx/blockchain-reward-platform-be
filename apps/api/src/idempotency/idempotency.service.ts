@@ -20,6 +20,7 @@ export interface IdempotentWriteResponse {
   readonly responseStatus: number;
   readonly responseBody: Record<string, unknown>;
   readonly operationId?: string | null;
+  readonly depositId?: string;
 }
 
 export interface IdempotentExecutionResult {
@@ -81,6 +82,7 @@ export class IdempotencyService {
         written.responseBody,
         manager,
         written.operationId,
+        written.depositId,
       );
 
       return {
@@ -133,6 +135,7 @@ export class IdempotencyService {
     responseBody: Record<string, unknown>,
     manager?: EntityManager,
     operationId?: string | null,
+    depositId?: string,
   ): Promise<void> {
     const repo = manager
       ? manager.getRepository(IdempotencyKeyEntity)
@@ -144,6 +147,7 @@ export class IdempotencyService {
     await repo.update(record.id, {
       responseStatus,
       responseBody,
+      ...(depositId !== undefined ? { depositId } : {}),
       ...(operationId !== undefined ? { operationId } : {}),
     });
   }

@@ -89,11 +89,3 @@ export function calculateListingTotalPrice(
 ): string {
   return (BigInt(unitPrice) * BigInt(quantity)).toString();
 }
-
-/** Matches `ck_operation_actor_scope` (`merchant:<id>` | `customer:<id>`). */
-export function sellerActorScope(
-  sellerKind: ListingSellerKind,
-  sellerId: string,
-): string {
-  return `${sellerKind.toLowerCase()}:${sellerId}`;
-}

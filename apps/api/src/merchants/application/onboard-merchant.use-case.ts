@@ -3,12 +3,12 @@ import {
   IdempotencyInProgressException,
   IdempotencyKeyConflictException,
 } from '../../idempotency/idempotency.exceptions';
+import { anonScopeForEmail } from '../../idempotency/idempotency-scope';
 import {
-  anonScopeForEmail,
-  canonicalJson,
-  normalizeEmail,
-  sha256Hex,
-} from '../domain/merchant';
+  idempotencyFingerprint,
+  IDEMPOTENCY_TTL_MS,
+} from '../../idempotency/idempotency-request';
+import { normalizeEmail } from '../domain/merchant';
 import {
   AdminEmailConflictException,
   InvalidMerchantSignupException,
@@ -28,8 +28,6 @@ import {
   OnboardMerchantCommand,
   OnboardMerchantOutcome,
 } from './dto/onboard-merchant-command.dto';
-
-const IDEMPOTENCY_TTL_MS = 72 * 60 * 60 * 1000;
 
 function recordId(prefix: string): string {
   return prefix + '_' + randomUUID().replaceAll('-', '').slice(0, 12);
@@ -71,13 +69,11 @@ export class OnboardMerchantUseCase {
     emailNormalized: string,
     scope: string,
   ): Promise<OnboardMerchantOutcome> {
-    const fingerprint = sha256Hex(
-      canonicalJson({
-        name: command.name,
-        email: emailNormalized,
-        displayName: command.admin.displayName,
-      }),
-    );
+    const fingerprint = idempotencyFingerprint({
+      name: command.name,
+      email: emailNormalized,
+      displayName: command.admin.displayName,
+    });
 
     const saved = await store.findSignup(key);
     if (saved) return this.replay(saved, fingerprint, command);
@@ -90,7 +86,7 @@ export class OnboardMerchantUseCase {
 
     if (!this.wallets) throw new MerchantWalletUnavailableException();
     const passwordHash = await this.hasher.hash(command.admin.password);
-    const requestRef = sha256Hex(canonicalJson([scope, key])).slice(2);
+    const requestRef = idempotencyFingerprint([scope, key]).slice(2);
     const wallet = await this.wallets
       .createWallet(requestRef)
       .catch((error: unknown) => {
@@ -155,7 +151,7 @@ export class OnboardMerchantUseCase {
     if (
       saved.fingerprint !== fingerprint &&
       saved.fingerprint !==
-        sha256Hex(canonicalJson({ name: command.name, admin: command.admin }))
+        idempotencyFingerprint({ name: command.name, admin: command.admin })
     ) {
       throw new IdempotencyKeyConflictException(
         'Idempotency-Key was used with different registration data.',

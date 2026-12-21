@@ -1,5 +1,5 @@
 import { IsString, MaxLength, MinLength } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, PickType } from '@nestjs/swagger';
 
 const EMAIL_MAX_LENGTH = 254;
 const PASSWORD_MIN_LENGTH = 1;
@@ -29,4 +29,14 @@ export class LoginRequestDto {
   @MinLength(PASSWORD_MIN_LENGTH)
   @MaxLength(PASSWORD_MAX_LENGTH)
   password: string;
+}
+
+export class PlatformLoginRequestDto extends PickType(LoginRequestDto, [
+  'password',
+] as const) {
+  @ApiProperty({ example: 'loyalty' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  username: string;
 }

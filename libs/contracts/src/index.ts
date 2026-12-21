@@ -31,3 +31,13 @@ export const CONTRACT_ABIS = {
 export type ContractAbiName = keyof typeof CONTRACT_ABIS;
 
 export const contractAbiManifest: ContractAbiManifest = manifestJson;
+
+// Sandbox image 95562169760e runs the Ownable THB from a07b11b.
+export const sandboxThbRuntimeHash =
+  '0xc239ba0d8115586a7afdf35d81b4bbcfbe21e41df149156f6f86df79347187c1';
+export const sandboxThbAbi: InterfaceAbi = [
+  'function owner() view returns (address)',
+  'function decimals() view returns (uint8)',
+  'function mint(address to, uint256 amount)',
+  'event Transfer(address indexed from, address indexed to, uint256 value)',
+];

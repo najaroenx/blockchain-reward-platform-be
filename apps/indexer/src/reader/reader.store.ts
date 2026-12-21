@@ -40,52 +40,7 @@ export async function appendBlocks(
         ],
       );
       for (const log of logs) {
-        const topics = JSON.stringify(log.topics);
-        const data = Buffer.from(log.data.slice(2), 'hex');
-        const event = deployment.abi
-          ? decodeLog(deployment.abi, log.topics, log.data)
-          : undefined;
-        const result = await client.query(
-          `INSERT INTO chain_event (id, block_number, block_hash, tx_hash, log_index,
-                                    address, topic0, topics, data, block_timestamp,
-                                    event_name, args, decode_status)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8::json,$9,$10,$11,$12::json,$13)
-           ON CONFLICT (tx_hash, log_index) WHERE orphaned_at IS NULL DO NOTHING`,
-          [
-            `ce_${block.hash.slice(2)}_${log.transactionHash.slice(2)}_${
-              log.logIndex
-            }`,
-            block.number,
-            block.hash,
-            log.transactionHash,
-            log.logIndex,
-            log.address,
-            // An anonymous LOG0 has an empty topics array and no topic0 in RPC.
-            log.topics[0] ?? `0x${'0'.repeat(64)}`,
-            topics,
-            data,
-            time,
-            event?.name ?? 'UNKNOWN',
-            event?.args ? JSON.stringify(event.args) : null,
-            event?.status ?? 'UNPROCESSED',
-          ],
-        );
-        if (result.rowCount === 1) continue;
-        const existing = await client.query(
-          `SELECT id FROM chain_event WHERE tx_hash = $1 AND log_index = $2
-             AND block_hash = $3 AND address = $4 AND topics::jsonb = $5::jsonb
-             AND data = $6 AND orphaned_at IS NULL`,
-          [
-            log.transactionHash,
-            log.logIndex,
-            block.hash,
-            log.address,
-            topics,
-            data,
-          ],
-        );
-        if (existing.rowCount !== 1)
-          throw new ChainChanged('Conflicting raw log identity');
+        await storeChainLog(client, log, time, deployment.abi);
       }
     }
 
@@ -144,4 +99,56 @@ async function decodeStoredLogs(
     );
   }
   return rows.length;
+}
+
+export async function storeChainLog(
+  client: PoolClient,
+  log: ChainLog,
+  time: Date,
+  abi?: ContractAbi,
+) {
+  const topics = JSON.stringify(log.topics);
+  const data = Buffer.from(log.data.slice(2), 'hex');
+  const event = abi ? decodeLog(abi, log.topics, log.data) : undefined;
+  const result = await client.query(
+    `INSERT INTO chain_event (id, block_number, block_hash, tx_hash, log_index,
+                                    address, topic0, topics, data, block_timestamp,
+                                    event_name, args, decode_status)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8::json,$9,$10,$11,$12::json,$13)
+           ON CONFLICT (tx_hash, log_index) WHERE orphaned_at IS NULL DO NOTHING`,
+    [
+      `ce_${log.blockHash.slice(2)}_${log.transactionHash.slice(2)}_${
+        log.logIndex
+      }`,
+      log.blockNumber,
+      log.blockHash,
+      log.transactionHash,
+      log.logIndex,
+      log.address,
+      // An anonymous LOG0 has an empty topics array and no topic0 in RPC.
+      log.topics[0] ?? `0x${'0'.repeat(64)}`,
+      topics,
+      data,
+      time,
+      event?.name ?? 'UNKNOWN',
+      event?.args ? JSON.stringify(event.args) : null,
+      event?.status ?? 'UNPROCESSED',
+    ],
+  );
+  if (result.rowCount === 1) return;
+  const existing = await client.query(
+    `SELECT id FROM chain_event WHERE tx_hash = $1 AND log_index = $2
+             AND block_hash = $3 AND address = $4 AND topics::jsonb = $5::jsonb
+             AND data = $6 AND orphaned_at IS NULL`,
+    [
+      log.transactionHash,
+      log.logIndex,
+      log.blockHash,
+      log.address,
+      topics,
+      data,
+    ],
+  );
+  if (existing.rowCount !== 1)
+    throw new ChainChanged('Conflicting raw log identity');
 }

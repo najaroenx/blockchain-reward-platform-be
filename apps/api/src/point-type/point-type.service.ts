@@ -2,6 +2,10 @@ import { HttpException, Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, QueryFailedError } from 'typeorm';
 import { z } from 'zod';
+import {
+  IdempotencyOperation,
+  idempotencyScope,
+} from '../idempotency/idempotency-scope';
 import { VerifiedToken } from '../auth/application/ports/token-verifier.port';
 import {
   AcceptedPointType,
@@ -81,7 +85,10 @@ export class PointTypeService {
     }
 
     const merchantId = subject.merchantId;
-    const scope = `point-type:create:${subject.id}`;
+    const scope = idempotencyScope({
+      actor: subject,
+      operation: IdempotencyOperation.CREATE_POINT_TYPE,
+    });
     const fingerprint = `0x${createHash('sha256')
       .update(JSON.stringify({ merchantId, ...draft }))
       .digest('hex')}`;

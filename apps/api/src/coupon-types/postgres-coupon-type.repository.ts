@@ -2,6 +2,10 @@ import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
+import {
+  IdempotencyOperation,
+  idempotencyScope,
+} from '../idempotency/idempotency-scope';
 import { MerchantIdentity } from './coupon-type.auth';
 import {
   AcceptedCouponType,
@@ -74,7 +78,10 @@ export class PostgresCouponTypeRepository
     key: string,
     draft: CreateCouponType,
   ) {
-    const scope = `merchant:${identity.merchantId}`;
+    const scope = idempotencyScope({
+      actor: identity,
+      operation: IdempotencyOperation.CREATE_COUPON_TYPE,
+    });
     const idempotencyKeyId = `ik_${randomUUID()}`;
     const fingerprint =
       '0x' +

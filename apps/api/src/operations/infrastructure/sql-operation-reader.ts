@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
-import { anonScopeForEmail } from '../../merchants/domain/merchant';
+import { anonScopeForEmail } from '../../idempotency/idempotency-scope';
 import {
   OperationHistoryUnavailable,
   OperationSessionInvalid,

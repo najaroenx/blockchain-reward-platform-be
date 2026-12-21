@@ -116,6 +116,33 @@ export class ChainReader {
     return logs.sort((left, right) => left.logIndex - right.logIndex);
   }
 
+  async runtimeCode(contract: string, signal: AbortSignal) {
+    return z
+      .string()
+      .regex(/^0x(?:[0-9a-f]{2})+$/i)
+      .parse(await this.request('eth_getCode', [contract, 'latest'], signal));
+  }
+
+  async receipt(txHash: string, signal: AbortSignal) {
+    const value = await this.request(
+      'eth_getTransactionReceipt',
+      [txHash],
+      signal,
+    );
+    if (value === null) return null;
+    return z
+      .object({
+        logs: z.array(logSchema),
+        transactionHash: hash.refine((value) => value === txHash),
+        blockNumber: quantity,
+        blockHash: hash,
+        from: address,
+        to: address,
+        status: quantity.pipe(z.number().min(0).max(1)),
+      })
+      .parse(value);
+  }
+
   private async request(
     method: string,
     params: unknown[],

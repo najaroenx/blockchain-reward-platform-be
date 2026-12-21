@@ -27,6 +27,7 @@
     "migration:run": "npm run typeorm -- migration:run",
     "migration:revert": "npm run typeorm -- migration:revert",
     "migration:show": "npm run typeorm -- migration:show",
+    "seed:platform-admin": "ts-node -r tsconfig-paths/register scripts/seed-platform-admin.ts",
     "seed": "ts-node -r tsconfig-paths/register scripts/seed.ts",
     "indexer:replay": "ts-node -r tsconfig-paths/register apps/indexer/src/replay/main.ts",
     "abi:sync": "ts-node scripts/sync-abis.ts",

@@ -16,6 +16,7 @@ import {
   LoginAttempt,
   LoginAttemptTrackerPort,
   SuccessfulLogin,
+  PlatformLogin,
 } from '../application/ports/login-attempt-tracker.port';
 import { HashPrefix, hashHex, recordId } from '../../common/hash.util';
 import { SqlAdminAccountReader } from './sql-admin-account-reader';
@@ -109,6 +110,49 @@ export class SqlLoginAttemptTracker implements LoginAttemptTrackerPort {
     );
   }
 
+  async completePlatformLogin(input: PlatformLogin): Promise<void> {
+    await this.completeAttempt(
+      input.attempt,
+      async (manager, identifierHash, now) => {
+        const current = await this.accounts.findByUsername(
+          input.username,
+          manager,
+        );
+        if (
+          !current ||
+          current.id !== input.account.id ||
+          current.disabledAt !== null ||
+          current.passwordHash !== input.account.passwordHash
+        ) {
+          await this.rejectCredentials(
+            manager,
+            input.attempt.id,
+            identifierHash,
+            now,
+          );
+          return new InvalidCredentialsException();
+        }
+        await this.sessions.create(input.session, manager, 'PLATFORM_ADMIN');
+        await this.markSuccess(manager, input.attempt.id, identifierHash);
+      },
+    );
+  }
+
+  private async markSuccess(
+    manager: EntityManager,
+    attemptId: string,
+    identifierHash: string,
+  ) {
+    await this.updatePending(manager, attemptId, identifierHash, null);
+    await manager
+      .withRepository(this.attempts)
+      .update(
+        { identifierHash, countsForLockout: true },
+        { countsForLockout: false },
+      );
+    await manager.withRepository(this.lockouts).delete({ identifierHash });
+  }
+
   async completeSuccess(input: SuccessfulLogin) {
     return this.completeAttempt(
       input.attempt,
@@ -133,21 +177,10 @@ export class SqlLoginAttemptTracker implements LoginAttemptTrackerPort {
           return new InvalidCredentialsException();
         }
 
-        await this.updatePending(
-          manager,
-          input.attempt.id,
-          identifierHash,
-          null,
-        );
+        await this.markSuccess(manager, input.attempt.id, identifierHash);
         await this.sessions.create(input.session, manager);
         await this.accounts.touchLastLogin(current.id, manager);
-        await manager
-          .withRepository(this.attempts)
-          .update(
-            { identifierHash, countsForLockout: true },
-            { countsForLockout: false },
-          );
-        await manager.withRepository(this.lockouts).delete({ identifierHash });
+
         return { merchantStatus: current.merchantStatus };
       },
     );
