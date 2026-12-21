@@ -1,0 +1,280 @@
+{
+  "info": {
+    "name": "BE-0702 & BE-0706 Marketplace Listings (Create & Delist)",
+    "description": "End-to-end Postman collection for POST /api/v1/listings and DELETE /api/v1/listings/{listingId}. Set baseUrl, merchantEmail, merchantPassword, and couponTypeId before running.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000"
+    },
+    {
+      "key": "merchantEmail",
+      "value": "owner@shop.example"
+    },
+    {
+      "key": "merchantPassword",
+      "value": "correct-horse-battery-staple"
+    },
+    {
+      "key": "couponTypeId",
+      "value": "ct_seed01"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "createIdempotencyKey",
+      "value": ""
+    },
+    {
+      "key": "delistIdempotencyKey",
+      "value": ""
+    },
+    {
+      "key": "listingId",
+      "value": ""
+    },
+    {
+      "key": "operationId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Merchant login",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{merchantEmail}}\",\n  \"password\": \"{{merchantPassword}}\"\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Login returns accessToken', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.accessToken).to.be.a('string');",
+              "  pm.collectionVariables.set('accessToken', body.accessToken);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Create THB listing (POST /api/v1/listings)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('createIdempotencyKey', 'create-' + pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Listing create returns 202 Accepted with 2 steps', () => {",
+              "  pm.response.to.have.status(202);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.status).to.equal('PENDING');",
+              "  pm.expect(body.stepCount).to.equal(2);",
+              "  pm.expect(body.paymentKind).to.equal('THB');",
+              "  pm.collectionVariables.set('listingId', body.listingId);",
+              "  pm.collectionVariables.set('operationId', body.operationId);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{createIdempotencyKey}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"couponTypeId\": \"{{couponTypeId}}\",\n  \"unitPrice\": \"100000000000000000000\",\n  \"quantity\": 2\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/listings"
+      }
+    },
+    {
+      "name": "3. Replay Create THB listing with same Idempotency-Key",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Idempotent replay returns same listingId and operationId', () => {",
+              "  pm.response.to.have.status(202);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.listingId).to.equal(pm.collectionVariables.get('listingId'));",
+              "  pm.expect(body.operationId).to.equal(pm.collectionVariables.get('operationId'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{createIdempotencyKey}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"couponTypeId\": \"{{couponTypeId}}\",\n  \"unitPrice\": \"100000000000000000000\",\n  \"quantity\": 2\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/listings"
+      }
+    },
+    {
+      "name": "4. Read operation status (GET /api/v1/operations/{operationId})",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Operation status endpoint returns LISTING_CREATE record', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.operationId).to.equal(pm.collectionVariables.get('operationId'));",
+              "  pm.expect(body.kind).to.equal('LISTING_CREATE');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/operations/{{operationId}}"
+      }
+    },
+    {
+      "name": "5. Delist listing (DELETE /api/v1/listings/{listingId})",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('delistIdempotencyKey', 'delist-' + pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 202 when ACTIVE or 409 LISTING_NOT_ACTIVE while still PENDING', () => {",
+              "  pm.expect([202, 409]).to.include(pm.response.code);",
+              "  if (pm.response.code === 202) {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.listingId).to.equal(pm.collectionVariables.get('listingId'));",
+              "    pm.expect(body.stepCount).to.equal(1);",
+              "  } else {",
+              "    pm.expect(pm.response.json().error.code).to.be.oneOf(['LISTING_NOT_ACTIVE', 'LISTING_BUSY']);",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{delistIdempotencyKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/listings/{{listingId}}"
+      }
+    },
+    {
+      "name": "6. Delist missing listing returns 404 listing_not_found",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Missing listing returns 404 listing_not_found', () => {",
+              "  pm.response.to.have.status(404);",
+              "  pm.expect(pm.response.json().error.code).to.equal('listing_not_found');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "delist-missing-{{$guid}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/listings/lst_does_not_exist"
+      }
+    }
+  ]
+}

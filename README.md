@@ -204,6 +204,12 @@ Resolve point types awaiting business configuration before reverting migration
 
 `POST /api/v1/point-types` รับ `name`, `symbol` และ `decimals: 18` โดยต้องใช้ access token ของผู้ดูแลร้านและ header `Idempotency-Key` เมื่อรับคำขอแล้ว API คืน `202 Accepted` พร้อม `operationId` และสถานะ `REQUESTED`
 
+## ลงขายและถอดรายการคูปองใน Marketplace
+
+- `POST /api/v1/listings` รับ `couponTypeId`, `unitPrice`, `quantity` (`1..500`) และ `pointTypeId` (เมื่อชำระด้วยแต้ม ERC-20) พร้อม header `Idempotency-Key` คืน `202 Accepted` (`stepCount: 2` สำหรับ `setApprovalForAll` และ `listCoupon`)
+- `DELETE /api/v1/listings/{listingId}` ถอดรายการขายที่ `ACTIVE` สำหรับเจ้าของรายการ (`MERCHANT_ADMIN`, `CUSTOMER`) หรือ `PLATFORM_ADMIN` พร้อม header `Idempotency-Key` คืน `202 Accepted` (`stepCount: 1` สำหรับ `delistCoupon`) โดยคืน `404` เหมือนกันเมื่อไม่พบรายการหรือรายการเป็นของผู้อื่น และคืน `409` (`LISTING_NOT_ACTIVE`, `LISTING_BUSY`) เมื่อสถานะไม่พร้อมหรือมีงานค้าง
+- ดูรายละเอียดการตั้งค่า Worker, Indexer, การจัดการ reservation และชุดทดสอบได้ที่ [docs/marketplace-listings.md](docs/marketplace-listings.md) และ Postman collection ที่ [postman/listings.postman_collection.json](postman/listings.postman_collection.json)
+
 `POINT_TYPE_ADMISSION_ENABLED` มีค่าเริ่มต้นเป็น `false` ก่อนเปิดใช้นอกชุดทดสอบ ให้รัน migration และตรวจว่า Worker รองรับ `POINT_TYPE_CREATE` กับ Factory ที่ตรวจสอบ deployment แล้ว งานส่งธุรกรรมและยืนยันผลอยู่ใน [BE-0503](https://github.com/najaroenx/blockchain-reward-platform/issues/198)
 
 ทดสอบด้วย [Postman collection](postman/point-types.postman_collection.json) บนฐานทดสอบ ตั้ง `baseUrl` และใส่ `accessToken` จาก Login ในตัวแปร `pointTypeToken`

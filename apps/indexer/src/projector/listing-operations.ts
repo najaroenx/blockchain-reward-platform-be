@@ -63,7 +63,7 @@ const pendingReceiptStepSchema = z.object({
   signer_address: z.string(),
   raw_tx: z.instanceof(Buffer),
   operation_id: z.string(),
-  operation_kind: z.literal('LISTING_CREATE'),
+  operation_kind: z.enum(['LISTING_CREATE', 'LISTING_DELETE']),
   operation_status: z.enum(['SUBMITTED', 'ORPHANED']),
   listing_id: z.string(),
   listing_status: z.string(),
@@ -73,6 +73,7 @@ const pendingReceiptStepSchema = z.object({
   chain_type_id: uintString,
   payment_kind: z.enum(['THB', 'POINT']),
   point_token_address: address.nullable(),
+  chain_listing_id: uintString.nullable(),
   step1_status: z.string().nullable(),
 });
 
@@ -262,6 +263,63 @@ function verifyListCouponReceiptAndTx(
   return { log, chainListingId };
 }
 
+function verifyDelistCouponReceiptAndTx(
+  step: PendingReceiptStep,
+  receiptLogs: readonly ChainLog[],
+  deployment: ListingProjectorDeployment,
+  chainId: number,
+): { log: ChainLog; chainListingId: string } {
+  const abi = contractInterfaces[deployment.marketplaceAbiName];
+  const delistedTopic = requireEventTopic(abi, 'CouponDelisted');
+  const tx = Transaction.from(hexlify(step.raw_tx));
+  const call = abi.parseTransaction({
+    data: tx.data,
+    value: tx.value,
+  });
+
+  if (
+    !step.chain_listing_id ||
+    tx.hash?.toLowerCase() !== step.tx_hash ||
+    tx.chainId !== BigInt(chainId) ||
+    tx.to?.toLowerCase() !== deployment.marketplaceAddress ||
+    tx.value !== 0n ||
+    tx.from?.toLowerCase() !== step.signer_address.toLowerCase() ||
+    step.signer_address.toLowerCase() !== step.wallet_address ||
+    call?.name !== 'delistCoupon' ||
+    call.args[0].toString() !== step.chain_listing_id
+  ) {
+    throw new ProjectorRejected('projector_listing_delete_tx_mismatch');
+  }
+
+  const matches = receiptLogs.filter(
+    (log) =>
+      log.address === deployment.marketplaceAddress &&
+      log.topics[0] === delistedTopic,
+  );
+  if (matches.length !== 1) {
+    throw new ProjectorRejected('projector_listing_delete_missing_event');
+  }
+  const [log] = matches;
+  const parsed = abi.parseLog({
+    topics: log.topics,
+    data: log.data,
+  });
+  if (!parsed || parsed.name !== 'CouponDelisted') {
+    throw new ProjectorRejected('projector_listing_delete_decode_failed');
+  }
+
+  const chainListingId = uintString.parse(parsed.args.listingId.toString());
+  const seller = String(parsed.args.seller).toLowerCase();
+  if (
+    chainListingId !== step.chain_listing_id ||
+    seller !== step.wallet_address
+  ) {
+    throw new ProjectorRejected('projector_listing_delete_args_mismatch');
+  }
+
+  return { log, chainListingId };
+}
+
 async function storeAndLinkEvent(
   client: PoolClient,
   log: ChainLog,
@@ -313,7 +371,7 @@ async function storeAndLinkEvent(
   return linked.rows[0].id;
 }
 
-async function revertListingCreateAtFinality(
+async function revertListingOperationAtFinality(
   client: PoolClient,
   step: PendingReceiptStep,
   blockNumber: number,
@@ -361,6 +419,9 @@ async function revertListingCreateAtFinality(
       JSON.stringify({
         stepName: step.step_name,
         blockNumber: String(blockNumber),
+        ...(step.operation_kind === 'LISTING_DELETE'
+          ? { reason: 'DELIST_REVERTED' }
+          : {}),
       }),
     ],
   );
@@ -371,18 +432,24 @@ async function revertListingCreateAtFinality(
       WHERE id = $1`,
     [step.operation_id, `${step.step_name} reverted on-chain`],
   );
-  await client.query(
-    `UPDATE listing
-        SET status = 'FAILED'
-      WHERE id = $1 AND status = 'PENDING'`,
-    [step.listing_id],
-  );
-  await client.query(
-    `UPDATE reservation
-        SET released_at = now()
-      WHERE operation_id = $1 AND released_at IS NULL`,
-    [step.operation_id],
-  );
+
+  // For LISTING_CREATE, mark listing FAILED and release reservations.
+  // For LISTING_DELETE (FEAT-09 T27), a revert means a buyer may have won the race;
+  // do NOT touch listing status, listing_chain, or reservations.
+  if (step.operation_kind === 'LISTING_CREATE') {
+    await client.query(
+      `UPDATE listing
+          SET status = 'FAILED'
+        WHERE id = $1 AND status = 'PENDING'`,
+      [step.listing_id],
+    );
+    await client.query(
+      `UPDATE reservation
+          SET released_at = now()
+        WHERE operation_id = $1 AND released_at IS NULL`,
+      [step.operation_id],
+    );
+  }
 }
 
 async function finalizeConfirmedListingSteps(
@@ -563,6 +630,123 @@ async function finalizeConfirmedListingSteps(
       );
     }
 
+    // 3. Finalize confirmed LISTING_DELETE (delistCoupon): close listing_chain, mark DELISTED, release reservations.
+    const { rows: delists } = await client.query<{
+      operation_id: string;
+      step_id: string;
+      listing_id: string;
+      event_id: string;
+      tx_hash: string;
+      block_number: string;
+      chain_listing_id: string;
+      event_listing_id: string;
+    }>(
+      `SELECT o.id AS operation_id,
+              s.id AS step_id,
+              l.id AS listing_id,
+              e.id AS event_id,
+              e.tx_hash,
+              e.block_number::text,
+              lc.chain_listing_id,
+              e.args->>'listingId' AS event_listing_id
+         FROM operation_step s
+         JOIN operation o ON o.id = s.operation_id
+         JOIN listing l ON l.id = o.subject_id
+         JOIN listing_chain lc ON lc.listing_id = l.id
+         JOIN chain_event e
+           ON e.operation_id = o.id
+          AND e.tx_hash = s.tx_hash
+          AND e.event_name = 'CouponDelisted'
+          AND e.decode_status = 'DECODED'
+          AND e.applied_at IS NOT NULL
+          AND e.orphaned_at IS NULL
+         JOIN raw_block b
+           ON b.block_number = e.block_number
+          AND b.block_hash = e.block_hash
+          AND b.orphaned_at IS NULL
+         JOIN indexer_cursor c ON c.id = 'main'
+        WHERE o.kind = 'LISTING_DELETE'
+          AND o.status = 'CONFIRMED'
+          AND s.step_index = 1
+          AND s.name = 'delistCoupon'
+          AND s.status = 'CONFIRMED'
+          AND l.status = 'ACTIVE'
+          AND lc.contract_address = $1
+          AND lc.close_reason IS NULL
+          AND e.address = $1
+          AND e.block_number <= c.last_block - f_finality_depth(now())
+        ORDER BY e.block_number, e.log_index
+        FOR UPDATE OF o, s, l, lc, e`,
+      [deployment.marketplaceAddress],
+    );
+
+    for (const delist of delists) {
+      if (delist.event_listing_id !== delist.chain_listing_id) {
+        throw new ProjectorRejected('projector_listing_delete_id_mismatch');
+      }
+
+      await client.query(
+        `UPDATE listing_chain
+            SET closed_block = $2,
+                closed_tx_hash = $3,
+                close_reason = 'CANCELLED'
+          WHERE listing_id = $1 AND close_reason IS NULL`,
+        [delist.listing_id, delist.block_number, delist.tx_hash],
+      );
+
+      // Must transition listing to DELISTED BEFORE releasing COUPON_UNIT reservations (trg_coupon_hold_until_closed).
+      await client.query(
+        `UPDATE listing SET status = 'DELISTED' WHERE id = $1 AND status = 'ACTIVE'`,
+        [delist.listing_id],
+      );
+
+      await client.query(
+        `UPDATE reservation r
+            SET released_at = now()
+           FROM operation oc
+          WHERE r.operation_id = oc.id
+            AND oc.kind = 'LISTING_CREATE'
+            AND oc.subject_id = $1
+            AND oc.status = 'FINALIZED'
+            AND r.released_at IS NULL`,
+        [delist.listing_id],
+      );
+
+      await client.query(
+        `UPDATE chain_event
+            SET finalized_at = coalesce(finalized_at, now())
+          WHERE id = $1`,
+        [delist.event_id],
+      );
+      await client.query(
+        `UPDATE operation_step
+            SET status = 'FINALIZED',
+                finalized_at = coalesce(finalized_at, now())
+          WHERE id = $1`,
+        [delist.step_id],
+      );
+      await client.query(
+        `SELECT set_config('app.operation_actor', 'SYSTEM', true),
+                set_config('app.operation_event_tx_hash', $1, true),
+                set_config('app.operation_event_metadata', $2, true)`,
+        [
+          delist.tx_hash,
+          JSON.stringify({
+            chainEventId: delist.event_id,
+            blockNumber: delist.block_number,
+            chainListingId: delist.chain_listing_id,
+          }),
+        ],
+      );
+      await client.query(
+        `UPDATE operation
+            SET status = 'FINALIZED',
+                finalized_at = coalesce(finalized_at, now())
+          WHERE id = $1`,
+        [delist.operation_id],
+      );
+    }
+
     await assertIndexerLease(client, owner);
   });
 }
@@ -595,6 +779,7 @@ export async function projectListingOperations(
             ctc.chain_type_id,
             coalesce(o.payload->>'paymentKind', 'THB') AS payment_kind,
             lower(ptc.contract_address) AS point_token_address,
+            lc.chain_listing_id,
             s1.status AS step1_status
        FROM operation_step s
        JOIN operation o ON o.id = s.operation_id
@@ -602,11 +787,12 @@ export async function projectListingOperations(
        JOIN wallet w ON w.owner_kind = l.seller_kind AND w.owner_id = l.seller_id
        JOIN coupon_type ct ON ct.id = l.coupon_type_id
        JOIN coupon_type_chain ctc ON ctc.coupon_type_id = ct.id
+       LEFT JOIN listing_chain lc ON lc.listing_id = l.id
        LEFT JOIN point_type pt ON pt.id = o.payload->>'pointTypeId'
        LEFT JOIN point_type_chain ptc ON ptc.point_type_id = pt.id
        LEFT JOIN operation_step s1
          ON s1.operation_id = o.id AND s1.step_index = 1 AND s1.name = 'setApprovalForAll'
-      WHERE o.kind = 'LISTING_CREATE'
+      WHERE o.kind IN ('LISTING_CREATE', 'LISTING_DELETE')
         AND o.status IN ('SUBMITTED', 'ORPHANED')
         AND s.status IN ('SUBMITTED', 'ORPHANED')
         AND s.tx_hash IS NOT NULL
@@ -696,7 +882,7 @@ export async function projectListingOperations(
 
       if (receipt.status === 0) {
         if (!block.rows[0].finalized) return;
-        await revertListingCreateAtFinality(
+        await revertListingOperationAtFinality(
           client,
           currentStep,
           receipt.blockNumber,
@@ -779,6 +965,69 @@ export async function projectListingOperations(
           block.rows[0].timestamp,
           deployment.marketplaceAbiName,
           'CouponListed',
+          currentStep.operation_id,
+        );
+
+        if (currentStep.operation_status === 'ORPHANED') {
+          await client.query(
+            `SELECT set_config('app.operation_actor', 'SYSTEM', true),
+                    set_config('app.operation_event_tx_hash', $1, true),
+                    set_config('app.operation_event_metadata', $2, true)`,
+            [
+              currentStep.tx_hash,
+              JSON.stringify({
+                chainEventId: eventId,
+                blockNumber: String(receipt.blockNumber),
+              }),
+            ],
+          );
+          await client.query(
+            `UPDATE operation SET status = 'SUBMITTED' WHERE id = $1`,
+            [currentStep.operation_id],
+          );
+        }
+
+        await client.query(
+          `UPDATE operation_step
+              SET status = 'CONFIRMED',
+                  confirmed_at = coalesce(confirmed_at, $2)
+            WHERE id = $1`,
+          [currentStep.step_id, block.rows[0].timestamp],
+        );
+        await client.query(
+          `SELECT set_config('app.operation_actor', 'SYSTEM', true),
+                  set_config('app.operation_event_tx_hash', $1, true),
+                  set_config('app.operation_event_metadata', $2, true)`,
+          [
+            currentStep.tx_hash,
+            JSON.stringify({
+              chainEventId: eventId,
+              blockNumber: String(receipt.blockNumber),
+              chainListingId,
+            }),
+          ],
+        );
+        await client.query(
+          `UPDATE operation SET status = 'CONFIRMED' WHERE id = $1 AND status = 'SUBMITTED'`,
+          [currentStep.operation_id],
+        );
+        await assertIndexerLease(client, owner);
+        return;
+      }
+
+      if (currentStep.step_name === 'delistCoupon') {
+        const { log, chainListingId } = verifyDelistCouponReceiptAndTx(
+          currentStep,
+          receipt.logs,
+          deployment,
+          settings.CHAIN_ID,
+        );
+        const eventId = await storeAndLinkEvent(
+          client,
+          log,
+          block.rows[0].timestamp,
+          deployment.marketplaceAbiName,
+          'CouponDelisted',
           currentStep.operation_id,
         );
 

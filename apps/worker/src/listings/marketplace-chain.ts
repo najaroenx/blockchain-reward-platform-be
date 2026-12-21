@@ -83,6 +83,16 @@ export function encodeListCoupon(
   );
 }
 
+export function encodeDelistCoupon(
+  chainListingId: bigint,
+  abiName: 'Marketplace' | 'MarketplaceUpgradeable' = 'Marketplace',
+): string {
+  return marketplaceContractInterfaces[abiName].encodeFunctionData(
+    'delistCoupon',
+    [chainListingId],
+  );
+}
+
 export interface MarketplaceChainPort {
   readonly chainId: number;
   readonly marketplaceAddress: string;
@@ -102,6 +112,12 @@ export interface MarketplaceChainPort {
     amount: bigint;
     pricePerUnit: bigint;
     paymentToken: string;
+    nonce: number;
+    keyRef: string;
+  }): Promise<{ raw: Uint8Array; hash: string }>;
+  signDelistCoupon(input: {
+    sellerAddress: string;
+    chainListingId: bigint;
     nonce: number;
     keyRef: string;
   }): Promise<{ raw: Uint8Array; hash: string }>;
@@ -350,6 +366,25 @@ export class EvmMarketplaceChain implements MarketplaceChainPort {
         pricePerUnit: input.pricePerUnit,
         paymentToken: input.paymentToken,
       },
+      this.marketplaceAbiName,
+    );
+    return this.signTransaction({
+      from: input.sellerAddress,
+      to: this.marketplaceAddress,
+      data,
+      nonce: input.nonce,
+      keyRef: input.keyRef,
+    });
+  }
+
+  async signDelistCoupon(input: {
+    sellerAddress: string;
+    chainListingId: bigint;
+    nonce: number;
+    keyRef: string;
+  }): Promise<{ raw: Uint8Array; hash: string }> {
+    const data = encodeDelistCoupon(
+      input.chainListingId,
       this.marketplaceAbiName,
     );
     return this.signTransaction({
