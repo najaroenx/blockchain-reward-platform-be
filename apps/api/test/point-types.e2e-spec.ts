@@ -15,7 +15,7 @@ interface MerchantFixture {
 }
 
 const password = 'correct-horse-battery-staple';
-const path = '/v1/point-types';
+const path = '/api/v1/point-types';
 const payload = { name: 'Test Points', symbol: 'TP', decimals: 18 };
 
 function fixture(): MerchantFixture {

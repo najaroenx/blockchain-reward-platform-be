@@ -15,7 +15,6 @@ RUN npm run build -- worker
 
 FROM build AS build-indexer
 COPY apps/indexer ./apps/indexer
-COPY legacy-python/src/marketplace/infrastructure/blockchain/abi/*.json ./legacy-python/src/marketplace/infrastructure/blockchain/abi/
 RUN npm run build -- indexer
 
 FROM build AS build-api
@@ -26,6 +25,13 @@ FROM base AS runtime
 ENV NODE_ENV=production
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --prefer-offline
 USER node
+
+FROM runtime AS local-tools
+USER root
+RUN mkdir /data /worker && chown node:node /data /worker
+USER node
+COPY sandbox ./sandbox
+COPY libs/contracts/src/abi ./libs/contracts/src/abi
 
 FROM runtime AS worker
 COPY --from=build-worker /app/dist/apps/worker ./dist/apps/worker

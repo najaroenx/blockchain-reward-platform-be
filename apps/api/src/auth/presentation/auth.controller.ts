@@ -31,7 +31,10 @@ import {
   RefreshTokenInvalidException,
 } from '../application/exceptions/auth.exceptions';
 import { CurrentAuthContext } from './decorators/current-subject.decorator';
-import { LoginRequestDto } from './dto/login-request.dto';
+import {
+  LoginRequestDto,
+  PlatformLoginRequestDto,
+} from './dto/login-request.dto';
 import {
   LoginErrorResponseDto,
   LoginResponseDto,
@@ -76,6 +79,38 @@ function setRefreshCookie(
 @Controller('api/v1/auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
+
+  @Post('platform/login')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary:
+      'Log in as a platform administrator with a short-lived access token',
+  })
+  @ApiOkResponse({ type: LoginResponseDto })
+  @ApiUnauthorizedResponse({ type: LoginErrorResponseDto })
+  async loginPlatform(
+    @Body() body: PlatformLoginRequestDto,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    try {
+      const result = await this.authService.loginPlatform(
+        body.username,
+        body.password,
+        { ipHash: ipHash(request) },
+      );
+      return toLoginResponse({ ...result, merchantStatus: null });
+    } catch (error) {
+      if (
+        error instanceof AccountLockedException ||
+        error instanceof LoginRateLimitedException
+      ) {
+        response.setHeader('Retry-After', error.retryAfterSeconds);
+      }
+      throw error;
+    }
+  }
 
   @Post('login')
   @HttpCode(200)
@@ -179,6 +214,7 @@ export class AuthController {
     const summaries = await this.authService.listSessions(
       auth.subject.id,
       auth.sessionId,
+      auth.subject.kind === 'PLATFORM_ADMIN',
     );
     return toSessionsResponse(summaries);
   }
@@ -189,6 +225,10 @@ export class AuthController {
   async revokeAllSessions(
     @CurrentAuthContext() auth: VerifiedToken,
   ): Promise<void> {
-    await this.authService.revokeAllFor(auth.subject.id);
+    await this.authService.revokeAllFor(
+      auth.subject.id,
+      'ADMIN_REVOKED',
+      auth.subject.kind === 'PLATFORM_ADMIN',
+    );
   }
 }

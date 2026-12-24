@@ -34,6 +34,9 @@ class FakeAdminAccountReader implements AdminAccountReaderPort {
   readonly accounts = new Map<string, AdminAccount>();
   readonly disabledIds = new Set<string>();
   readonly touched: string[] = [];
+  async findByUsername() {
+    return null;
+  }
   findByEmailCalls = 0;
 
   async findByEmail(emailNormalized: string): Promise<AdminAccount | null> {
@@ -103,7 +106,7 @@ class FakeAuthSessionStore implements AuthSessionStorePort {
     this.tokenToId.set(input.refreshToken, next.id);
   }
 
-  async revokeFamily(familyId: string, _reason: string): Promise<number> {
+  async revokeFamily(familyId: string): Promise<number> {
     let count = 0;
     for (const [id, session] of this.sessions) {
       if (session.familyId === familyId && session.revokedAt === null) {
@@ -115,13 +118,13 @@ class FakeAuthSessionStore implements AuthSessionStorePort {
     return count;
   }
 
-  async revoke(sessionId: string, _reason: string): Promise<void> {
+  async revoke(sessionId: string): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (!session || session.revokedAt !== null) return;
     this.sessions.set(sessionId, { ...session, revokedAt: new Date() });
   }
 
-  async revokeAllForAdmin(adminId: string, _reason: string): Promise<number> {
+  async revokeAllForAdmin(adminId: string): Promise<number> {
     let count = 0;
     for (const [id, session] of this.sessions) {
       if (session.merchantAdminId === adminId && session.revokedAt === null) {
@@ -145,6 +148,9 @@ class FakeAuthSessionStore implements AuthSessionStorePort {
 }
 
 class FakeLoginAttemptTracker implements LoginAttemptTrackerPort {
+  async completePlatformLogin() {
+    throw new Error('Unexpected platform login');
+  }
   locked = false;
   failures = 0;
   successes = 0;
@@ -339,7 +345,8 @@ describe('AuthService', () => {
     seedAdmin(accounts);
 
     const loginResult = await service.login('owner@shop.co.th', PASSWORD, CTX);
-    const sessionId = loginResult.accessToken.split(':').at(-1)!;
+    const sessionId = loginResult.accessToken.split(':').at(-1);
+    if (!sessionId) throw new Error('Missing fixture session ID');
 
     await service.logout(sessionId);
 

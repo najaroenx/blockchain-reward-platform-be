@@ -11,6 +11,9 @@ import { WalletEntity } from './entities/wallet.entity';
 import { OperationEntity } from './entities/operation.entity';
 import { OperationStepEntity } from './entities/operation-step.entity';
 import { OutboxEntity } from './entities/outbox.entity';
+import { ListingEntity } from './entities/listing.entity';
+import { ListingItemEntity } from './entities/listing-item.entity';
+import { ReservationEntity } from './entities/reservation.entity';
 
 /**
  * Explicit list, not a glob — `nest-cli.json`'s `webpack: true` bundles the
@@ -37,4 +40,7 @@ export const allEntities = [
   OperationEntity,
   OperationStepEntity,
   OutboxEntity,
+  ListingEntity,
+  ListingItemEntity,
+  ReservationEntity,
 ];

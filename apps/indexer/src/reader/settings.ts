@@ -19,6 +19,13 @@ const schema = z
     INDEXER_CONTRACT_ADDRESS: address,
     INDEXER_CONTRACT_ABI: z.enum(contractAbis).optional(),
     INDEXER_MARKETPLACE_COUPON_ADDRESS: address.optional(),
+    MARKETPLACE_CONTRACT_ADDRESS: address.optional(),
+    MARKETPLACE_CONTRACT_ABI: z
+      .enum(['Marketplace', 'MarketplaceUpgradeable'])
+      .optional(),
+    COUPON_CONTRACT_ADDRESS: address.optional(),
+    THB_CONTRACT_ADDRESS: address.optional(),
+    INDEXER_THB_MINT_ENABLED: z.enum(['true', 'false']).default('false'),
     INDEXER_START_BLOCK: z.coerce.number().int().positive(),
     INDEXER_START_BLOCK_HASH: hash,
     INDEXER_BATCH_SIZE: z.coerce.number().int().min(1).max(25).default(5),
@@ -38,6 +45,18 @@ const schema = z
     {
       path: ['INDEXER_MARKETPLACE_COUPON_ADDRESS'],
       message: 'Marketplace projection requires a Marketplace ABI',
+    },
+  )
+  .refine(
+    (s) =>
+      s.INDEXER_THB_MINT_ENABLED === 'false' ||
+      ([235, 1337, 31337].includes(s.CHAIN_ID) &&
+        !!s.THB_CONTRACT_ADDRESS &&
+        (s.INDEXER_CONTRACT_ABI === 'THB') ===
+          (s.INDEXER_CONTRACT_ADDRESS === s.THB_CONTRACT_ADDRESS)),
+    {
+      path: ['INDEXER_THB_MINT_ENABLED'],
+      message: 'Configure the sandbox THB address and chain ID',
     },
   );
 

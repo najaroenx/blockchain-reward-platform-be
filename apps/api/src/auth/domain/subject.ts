@@ -1,4 +1,12 @@
-export type SubjectKind = 'MERCHANT_ADMIN' | 'CUSTOMER' | 'PLATFORM_ADMIN';
+import { ActorKind } from '../../common/domain/enums';
+
+export type SubjectKind =
+  | ActorKind.MERCHANT_ADMIN
+  | ActorKind.CUSTOMER
+  | ActorKind.PLATFORM_ADMIN
+  | 'MERCHANT_ADMIN'
+  | 'CUSTOMER'
+  | 'PLATFORM_ADMIN';
 
 export interface Subject {
   readonly kind: SubjectKind;

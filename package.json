@@ -27,9 +27,12 @@
     "migration:run": "npm run typeorm -- migration:run",
     "migration:revert": "npm run typeorm -- migration:revert",
     "migration:show": "npm run typeorm -- migration:show",
+    "seed:platform-admin": "ts-node -r tsconfig-paths/register scripts/seed-platform-admin.ts",
     "seed": "ts-node -r tsconfig-paths/register scripts/seed.ts",
-    "indexer:replay": "ts-node apps/indexer/src/replay/main.ts",
-    "sandbox:sync-contracts": "ts-node scripts/sync-sandbox-contracts.ts"
+    "indexer:replay": "ts-node -r tsconfig-paths/register apps/indexer/src/replay/main.ts",
+    "sandbox:sync-contracts": "ts-node scripts/sync-sandbox-contracts.ts",
+    "abi:sync": "ts-node scripts/sync-abis.ts",
+    "abi:check": "ts-node scripts/sync-abis.ts --check"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.709.0",
@@ -96,6 +99,16 @@
     "roots": [
       "<rootDir>/apps/",
       "<rootDir>/libs/"
-    ]
+    ],
+    "moduleNameMapper": {
+      "^@app/config$": "<rootDir>/libs/config/src",
+      "^@app/config/(.*)$": "<rootDir>/libs/config/src/$1",
+      "^@app/logging$": "<rootDir>/libs/logging/src",
+      "^@app/logging/(.*)$": "<rootDir>/libs/logging/src/$1",
+      "^@app/database$": "<rootDir>/libs/database/src",
+      "^@app/database/(.*)$": "<rootDir>/libs/database/src/$1",
+      "^@app/contracts$": "<rootDir>/libs/contracts/src",
+      "^@app/contracts/(.*)$": "<rootDir>/libs/contracts/src/$1"
+    }
   }
 }

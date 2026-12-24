@@ -50,3 +50,22 @@ sandbox-down:
 
 sandbox-reset:
 	docker compose -f compose.sandbox.yaml down --volumes
+
+.PHONY: local-chain-up local-chain-down local-backend-up local-backend-down local-coupon-test
+LOCAL_CHAIN = docker compose --env-file /dev/null -f compose.chain.yaml
+LOCAL_BACKEND = docker compose --env-file /dev/null -p reward-rustevm-v2 -f compose.yaml -f compose.local.yaml
+
+local-chain-up:
+	$(LOCAL_CHAIN) up -d --build chain
+
+local-chain-down:
+	$(LOCAL_CHAIN) down
+
+local-backend-up:
+	$(LOCAL_BACKEND) up -d --build --wait --wait-timeout 180 api worker indexer
+
+local-backend-down:
+	$(LOCAL_BACKEND) down
+
+local-coupon-test:
+	$(LOCAL_BACKEND) run --rm --no-deps bootstrap node sandbox/coupon-smoke.mjs

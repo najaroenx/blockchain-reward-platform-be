@@ -7,7 +7,9 @@ const sourceRepoDir =
   process.env.CONTRACT_REPO_DIR ??
   resolve(__dirname, '..', '..', 'blockchain-coupon-marketplace-loyalty');
 const artifactsRoot = join(sourceRepoDir, 'artifacts', 'contracts');
-const outputDir = resolve(__dirname, '..', 'sandbox', 'contracts');
+const outputDir =
+  process.env.SANDBOX_CONTRACTS_DIR ??
+  resolve(__dirname, '..', 'sandbox', 'contracts');
 
 function syncSandboxContracts(): void {
   if (!existsSync(artifactsRoot)) {

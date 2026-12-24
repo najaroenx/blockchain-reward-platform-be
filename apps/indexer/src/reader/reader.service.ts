@@ -6,9 +6,16 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { setTimeout as wait } from 'node:timers/promises';
+import { keccak256 } from 'ethers';
+import { sandboxThbRuntimeHash } from '@app/contracts';
 import { FinalityService } from '../finality/finality.service';
+import {
+  projectListingOperations,
+  resolveListingProjectorDeployment,
+} from '../projector/listing-operations';
 import { projectMarketplaceCatalog } from '../projector/marketplace-catalog';
 import { applyDecodedEvents, ProjectorRejected } from '../projector/registry';
+import { projectThbReceipts } from '../projector/thb-mint';
 import { ChainChanged, ChainReader } from './chain-reader';
 import { canonicalHash, findForkBlock } from '../reorg/detect';
 import { handleReorg } from '../reorg/handle';
@@ -23,6 +30,8 @@ export class ReaderService
   private readonly logger = new Logger(ReaderService.name);
   private readonly shutdown = new AbortController();
   private running: Promise<void> | undefined;
+  private lastReceiptStep = '';
+  private lastListingReceiptStep = '';
   private deploymentVerified = false;
 
   constructor(
@@ -61,6 +70,16 @@ export class ReaderService
             'Stored cursor has a different deployment anchor',
           );
         }
+        if (
+          this.settings.INDEXER_THB_MINT_ENABLED === 'true' &&
+          keccak256(
+            await this.chain.runtimeCode(
+              this.settings.THB_CONTRACT_ADDRESS,
+              signal,
+            ),
+          ) !== sandboxThbRuntimeHash
+        )
+          throw new ChainChanged('Unexpected THB runtime code');
         this.deploymentVerified = true;
       }
       const head = await this.chain.head(signal);
@@ -132,7 +151,37 @@ export class ReaderService
           events: batch.reduce((total, { logs }) => total + logs.length, 0),
         });
       }
-      if (this.settings.INDEXER_CONTRACT_ABI) {
+      if (this.settings.INDEXER_THB_MINT_ENABLED === 'true') {
+        this.lastReceiptStep = await projectThbReceipts(
+          client,
+          this.lease.owner,
+          this.chain,
+          this.settings,
+          signal,
+          this.lastReceiptStep,
+        );
+      }
+      const listingDeployment = resolveListingProjectorDeployment(
+        this.settings,
+      );
+      if (listingDeployment) {
+        this.lastListingReceiptStep = await projectListingOperations(
+          client,
+          this.lease.owner,
+          this.chain,
+          this.settings,
+          listingDeployment,
+          signal,
+          this.lastListingReceiptStep,
+        );
+      }
+      if (
+        this.settings.INDEXER_CONTRACT_ABI &&
+        !(
+          this.settings.INDEXER_THB_MINT_ENABLED === 'true' &&
+          this.settings.INDEXER_CONTRACT_ABI === 'THB'
+        )
+      ) {
         const applied = await applyDecodedEvents(client, this.lease.owner);
         if (applied)
           this.logger.log({ event: 'indexer_events_projected', applied });

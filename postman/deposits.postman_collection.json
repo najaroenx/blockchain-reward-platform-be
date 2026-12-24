@@ -1,0 +1,312 @@
+{
+  "info": {
+    "name": "Manual THB deposits",
+    "description": "Test database only. Set merchantId, username and password in a private local environment. Running creates a confirmed deposit.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000"
+    },
+    {
+      "key": "merchantId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Platform login",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/auth/platform/login",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"username\":\"{{username}}\",\"password\":\"{{password}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Platform login', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().subject.kind).to.eql('PLATFORM_ADMIN');",
+              "});",
+              "pm.variables.set('accessToken',pm.response.json().accessToken);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Confirm one manual deposit",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{depositKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/deposits",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amount\": \"100.50\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('depositKey', 'dep-' + pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+              "const deposit = pm.response.json();",
+              "pm.test('Exact requested amount', () => {",
+              "  pm.expect(deposit.amount).to.eql('100.50');",
+              "  pm.expect(deposit.amountBase).to.eql('100500000000000000000');",
+              "});",
+              "pm.test('Manual confirmation recorded', () => {",
+              "  pm.expect(deposit.status).to.eql('CONFIRMED');",
+              "  pm.expect(deposit).not.to.have.property('paymentUrl');",
+              "});",
+              "pm.collectionVariables.set('depositId', deposit.depositId);",
+              "pm.collectionVariables.set('depositResponse', pm.response.text());"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Replay the same key",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{depositKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/deposits",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amount\": \"100.50\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Same response bytes', () => pm.expect(pm.response.text()).to.eql(pm.collectionVariables.get('depositResponse')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Get deposit status",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/deposits/{{depositId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Manual deposit awaits mint', () => {",
+              "  const deposit = pm.response.json();",
+              "  pm.expect(deposit.status).to.eql('CONFIRMED');",
+              "  pm.expect(deposit.confirmedAt).to.be.a('string');",
+              "  pm.expect(deposit.mint).to.be.null;",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject changed amount with same key",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{depositKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/deposits",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amount\": \"100.51\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+              "pm.test('Key conflict', () => pm.expect(pm.response.json().error.code).to.eql('IDEMPOTENCY_KEY_REUSED'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject amount below minimum",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "below-limit-{{$guid}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/deposits",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"merchantId\": \"{{merchantId}}\", \"amount\": \"19.99\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+              "pm.test('Amount validation', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_FAILED'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject missing access token",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/v1/deposits/{{depositId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Logout",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/auth/logout",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Logout', () => pm.response.to.have.status(204));",
+              "pm.variables.unset('accessToken');"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

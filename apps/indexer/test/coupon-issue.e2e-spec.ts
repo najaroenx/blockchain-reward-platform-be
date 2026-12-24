@@ -1,6 +1,6 @@
+import { CouponAbi } from '@app/contracts';
 import { Interface } from 'ethers';
 import { Pool, PoolClient } from 'pg';
-import CouponAbi = require('../../../legacy-python/src/marketplace/infrastructure/blockchain/abi/Coupon.json');
 import { decodeLog } from '../src/decode/decode';
 import { indexerTransaction } from '../src/reader/lease';
 

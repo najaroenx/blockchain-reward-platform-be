@@ -28,15 +28,21 @@ const contractsDir =
 const migrationsDir =
   process.env.SANDBOX_MIGRATIONS_DIR ?? '/app/dist/migrations';
 const dataDir = process.env.SANDBOX_DATA_DIR ?? '/data';
+const splitBackend = process.env.SANDBOX_SPLIT_BACKEND === 'true';
 const deploymentFile = join(dataDir, 'deployment.json');
 const envOutputFile = join(dataDir, 'sandbox.env');
 
-// Deterministic SANDBOX-ONLY private keys matching sandbox/besu/genesis.json alloc.
+// Deterministic SANDBOX-ONLY private keys for the local demo accounts.
 const ownerKey = keccak256(
   toUtf8Bytes('reward-platform-sandbox-platform-owner-v1'),
 );
 const merchantKey = keccak256(
   toUtf8Bytes('reward-platform-sandbox-demo-merchant-v1'),
+);
+
+const seedCodeIds = Array.from(
+  { length: 20 },
+  (_, index) => `cc_seed_${String(index + 1).padStart(2, '0')}`,
 );
 
 function sha256Hex(value) {
@@ -63,22 +69,22 @@ async function waitForPostgres() {
   throw new Error('Timed out waiting for PostgreSQL');
 }
 
-async function waitForBesu(provider) {
+async function waitForChain(provider) {
   for (let attempt = 1; attempt <= 60; attempt++) {
     try {
-      const [network, blockNumber] = await Promise.all([
-        provider.getNetwork(),
+      const [chainId, blockNumber] = await Promise.all([
+        provider.send('eth_chainId', []),
         provider.getBlockNumber(),
       ]);
-      if (network.chainId === expectedChainId && blockNumber >= 1) {
+      if (BigInt(chainId) === expectedChainId && blockNumber >= 1) {
         return;
       }
     } catch {
-      // Besu RPC still starting up
+      // chain RPC still starting up
     }
     await wait(1_000);
   }
-  throw new Error('Timed out waiting for Besu QBFT RPC to produce block >= 1');
+  throw new Error('Timed out waiting for chain RPC to produce block >= 1');
 }
 
 async function runMigrations() {
@@ -100,18 +106,54 @@ async function ensureContractsDeployed(provider) {
   const ownerWallet = new Wallet(ownerKey, provider);
   const merchantWallet = new Wallet(merchantKey, provider);
 
-  if (existsSync(deploymentFile)) {
-    const saved = JSON.parse(readFileSync(deploymentFile, 'utf8'));
-    const code = await provider.getCode(saved.couponAddress);
-    if (code !== '0x' && keccak256(code) === saved.couponRuntimeHash) {
-      console.log(
-        `[sandbox-bootstrap] Reusing existing contract deployment at Coupon=${saved.couponAddress}`,
+  const saved = existsSync(deploymentFile)
+    ? JSON.parse(readFileSync(deploymentFile, 'utf8'))
+    : null;
+  const code = saved ? await provider.getCode(saved.couponAddress) : '0x';
+  const reusable = code !== '0x' && keccak256(code) === saved.couponRuntimeHash;
+  if (splitBackend) {
+    const client = new Client({ connectionString: databaseUrl });
+    await client.connect();
+    try {
+      const {
+        rows: [seed],
+      } = await client.query(
+        "SELECT contract_address, deployed_tx_hash FROM coupon_type_chain WHERE coupon_type_id = 'ct_seed01'",
       );
-      return { ...saved, ownerWallet, merchantWallet };
+      if (
+        seed &&
+        (!reusable ||
+          seed.contract_address !== saved.couponAddress ||
+          seed.deployed_tx_hash !== saved.seedCouponDeployedTxHash)
+      ) {
+        throw new Error(
+          'Local chain, deployment and PostgreSQL data do not match. Restore matching volumes or use fresh local volumes together.',
+        );
+      }
+    } finally {
+      await client.end();
     }
   }
 
-  console.log('[sandbox-bootstrap] Deploying THB, Coupon, Vault, Marketplace...');
+  if (reusable) {
+    if (
+      splitBackend &&
+      (await provider.getBlock(saved.indexerStartBlock))?.hash !==
+        saved.indexerStartBlockHash
+    ) {
+      throw new Error(
+        'Local chain does not match the saved indexer start block.',
+      );
+    }
+    console.log(
+      `[sandbox-bootstrap] Reusing existing contract deployment at Coupon=${saved.couponAddress}`,
+    );
+    return { ...saved, ownerWallet, merchantWallet };
+  }
+
+  console.log(
+    '[sandbox-bootstrap] Deploying THB, Coupon, Vault, Marketplace...',
+  );
   const thbArt = loadArtifact('THB');
   const couponArt = loadArtifact('Coupon');
   const vaultArt = loadArtifact('Vault');
@@ -171,7 +213,11 @@ async function ensureContractsDeployed(provider) {
   );
   const seedTypeReceipt = await seedTypeTx.wait();
 
-  await (await coupon.mint(merchantWallet.address, 1n, 20n)).wait();
+  const mintArgs = [merchantWallet.address, 1n, seedCodeIds.length];
+  if (coupon.interface.hasFunction('mint(address,uint256,uint256,string[])')) {
+    mintArgs.push(seedCodeIds.map((id) => `secret:${id}`));
+  }
+  await (await coupon.mint(...mintArgs)).wait();
 
   const runtimeCode = await provider.getCode(couponAddress);
   const couponRuntimeHash = keccak256(runtimeCode);
@@ -286,8 +332,7 @@ async function seedDatabase(provider, deployment) {
       ],
     );
 
-    for (let i = 1; i <= 20; i++) {
-      const codeId = `cc_seed_${String(i).padStart(2, '0')}`;
+    for (const codeId of seedCodeIds) {
       await client.query(
         `INSERT INTO coupon_code
            (id, coupon_type_id, code_hash, code_ref, state, holder_kind, holder_id, held_at)
@@ -334,11 +379,11 @@ async function seedDatabase(provider, deployment) {
 }
 
 async function main() {
-  console.log('[sandbox-bootstrap] Waiting for PostgreSQL and Besu RPC...');
+  console.log('[sandbox-bootstrap] Waiting for PostgreSQL and chain RPC...');
   await waitForPostgres();
 
   const staticNet = Network.from({
-    name: 'reward-besu-sandbox',
+    name: 'reward-local-sandbox',
     chainId: Number(expectedChainId),
   });
   const provider = new JsonRpcProvider(rpcUrl, staticNet, {
@@ -347,28 +392,48 @@ async function main() {
     cacheTimeout: -1,
   });
   try {
-    await waitForBesu(provider);
-    console.log('[sandbox-bootstrap] Running TypeORM migrations...');
-    await runMigrations();
+    await waitForChain(provider);
+    if (!splitBackend) {
+      console.log('[sandbox-bootstrap] Running TypeORM migrations...');
+      await runMigrations();
+    }
 
     const deployment = await ensureContractsDeployed(provider);
     console.log('[sandbox-bootstrap] Seeding demo accounts and chain state...');
     await seedDatabase(provider, deployment);
 
-    const envLines = [
-      `CHAIN_ID=${deployment.chainId}`,
+    const chainId = `CHAIN_ID=${deployment.chainId}`;
+    const worker = [
       `COUPON_CONTRACT_ADDRESS=${deployment.couponAddress}`,
       `COUPON_CONTRACT_RUNTIME_HASH=${deployment.couponRuntimeHash}`,
       `COUPON_WORKER_LOCAL_PRIVATE_KEY=${ownerKey}`,
-      `MARKETPLACE_CONTRACT_ADDRESS=${deployment.marketplaceAddress}`,
-      `THB_CONTRACT_ADDRESS=${deployment.thbAddress}`,
-      `VAULT_CONTRACT_ADDRESS=${deployment.vaultAddress}`,
+    ];
+    const indexer = [
       `INDEXER_CONTRACT_ADDRESS=${deployment.couponAddress}`,
       `INDEXER_CONTRACT_ABI=Coupon`,
       `INDEXER_START_BLOCK=${deployment.indexerStartBlock}`,
       `INDEXER_START_BLOCK_HASH=${deployment.indexerStartBlockHash}`,
     ];
-    writeFileSync(envOutputFile, `${envLines.join('\n')}\n`, { mode: 0o600 });
+    if (splitBackend) {
+      writeFileSync('/worker/worker.env', [chainId, ...worker, ''].join('\n'), {
+        mode: 0o600,
+      });
+      writeFileSync(
+        join(dataDir, 'indexer.env'),
+        [chainId, ...indexer, ''].join('\n'),
+        { mode: 0o600 },
+      );
+    } else {
+      const envLines = [
+        chainId,
+        ...worker,
+        `MARKETPLACE_CONTRACT_ADDRESS=${deployment.marketplaceAddress}`,
+        `THB_CONTRACT_ADDRESS=${deployment.thbAddress}`,
+        `VAULT_CONTRACT_ADDRESS=${deployment.vaultAddress}`,
+        ...indexer,
+      ];
+      writeFileSync(envOutputFile, `${envLines.join('\n')}\n`, { mode: 0o600 });
+    }
     console.log('[sandbox-bootstrap] Bootstrap complete.');
   } finally {
     provider.destroy();

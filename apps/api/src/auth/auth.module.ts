@@ -12,6 +12,8 @@ import { registerException } from '../common/http/exception-registry';
 import { AuthService } from './application/auth.service';
 import {
   AccountLockedException,
+  InvalidAdminSessionException,
+  RoleForbiddenException,
   AuthUnavailableException,
   InvalidCredentialsException,
   LoginRateLimitedException,
@@ -30,9 +32,13 @@ import { SqlAdminAccountReader } from './infrastructure/sql-admin-account-reader
 import { SqlAuthSessionStore } from './infrastructure/sql-auth-session-store';
 import { SqlLoginAttemptTracker } from './infrastructure/sql-login-attempt-tracker';
 import { tokenSigningProviders } from './infrastructure/signing/token-signing.provider';
+import { AdminSessionAuthorizer } from './infrastructure/admin-session-authorizer';
+import { RolesGuard } from './presentation/guards/roles.guard';
 import { AuthController } from './presentation/auth.controller';
 import { BearerAuthGuard } from './presentation/guards/bearer-auth.guard';
 
+registerException(InvalidAdminSessionException, 401, 'UNAUTHENTICATED');
+registerException(RoleForbiddenException, 403, 'FORBIDDEN');
 registerException(AccountLockedException, 423, 'ACCOUNT_LOCKED');
 registerException(LoginRateLimitedException, 429, 'RATE_LIMITED');
 registerException(AuthUnavailableException, 503, 'AUTH_UNAVAILABLE');
@@ -53,7 +59,12 @@ registerException(SessionCompromisedException, 401, 'SESSION_COMPROMISED');
     ]),
   ],
   controllers: [AuthController],
-  exports: [TOKEN_VERIFIER],
+  exports: [
+    TOKEN_VERIFIER,
+    BearerAuthGuard,
+    RolesGuard,
+    AdminSessionAuthorizer,
+  ],
   providers: [
     SqlAdminAccountReader,
     SqlAuthSessionStore,
@@ -61,6 +72,8 @@ registerException(SessionCompromisedException, 401, 'SESSION_COMPROMISED');
     Argon2PasswordHasher,
     ...tokenSigningProviders,
     BearerAuthGuard,
+    RolesGuard,
+    AdminSessionAuthorizer,
     {
       provide: AuthService,
       useFactory: (

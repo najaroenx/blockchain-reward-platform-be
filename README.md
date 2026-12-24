@@ -4,6 +4,8 @@ Backend สำหรับ coupon marketplace บน EVM กำลังย้�
 จาก Python backend เดิม (ดู `legacy-python/` — ยังอยู่ครบ ใช้เป็นอ้างอิง business logic/schema
 ที่ verify กับ smart contract แล้ว ดู `AGENTS.md` ก่อน implement ทุก feature)
 
+[เติม THB โดยแอดมิน · สรุป BE-0802 ถึง BE-0804](docs/feat-12-changelog.md) · [วิธีทดสอบบน Sandbox](docs/thb-deposits.md)
+
 โครงสร้างเป็น Nest monorepo สามแอป ตรงกับสามบทบาทเดิม:
 
 ```text
@@ -200,7 +202,13 @@ Resolve point types awaiting business configuration before reverting migration
 
 ## สร้างสกุลแต้ม
 
-`POST /v1/point-types` รับ `name`, `symbol` และ `decimals: 18` โดยต้องใช้ access token ของผู้ดูแลร้านและ header `Idempotency-Key` เมื่อรับคำขอแล้ว API คืน `202 Accepted` พร้อม `operationId` และสถานะ `REQUESTED`
+`POST /api/v1/point-types` รับ `name`, `symbol` และ `decimals: 18` โดยต้องใช้ access token ของผู้ดูแลร้านและ header `Idempotency-Key` เมื่อรับคำขอแล้ว API คืน `202 Accepted` พร้อม `operationId` และสถานะ `REQUESTED`
+
+## ลงขายและถอดรายการคูปองใน Marketplace
+
+- `POST /api/v1/listings` รับ `couponTypeId`, `unitPrice`, `quantity` (`1..500`) และ `pointTypeId` (เมื่อชำระด้วยแต้ม ERC-20) พร้อม header `Idempotency-Key` คืน `202 Accepted` (`stepCount: 2` สำหรับ `setApprovalForAll` และ `listCoupon`)
+- `DELETE /api/v1/listings/{listingId}` ถอดรายการขายที่ `ACTIVE` สำหรับเจ้าของรายการ (`MERCHANT_ADMIN`, `CUSTOMER`) หรือ `PLATFORM_ADMIN` พร้อม header `Idempotency-Key` คืน `202 Accepted` (`stepCount: 1` สำหรับ `delistCoupon`) โดยคืน `404` เหมือนกันเมื่อไม่พบรายการหรือรายการเป็นของผู้อื่น และคืน `409` (`LISTING_NOT_ACTIVE`, `LISTING_BUSY`) เมื่อสถานะไม่พร้อมหรือมีงานค้าง
+- ดูรายละเอียดการตั้งค่า Worker, Indexer, การจัดการ reservation และชุดทดสอบได้ที่ [docs/marketplace-listings.md](docs/marketplace-listings.md) และ Postman collection ที่ [postman/listings.postman_collection.json](postman/listings.postman_collection.json)
 
 `POINT_TYPE_ADMISSION_ENABLED` มีค่าเริ่มต้นเป็น `false` ก่อนเปิดใช้นอกชุดทดสอบ ให้รัน migration และตรวจว่า Worker รองรับ `POINT_TYPE_CREATE` กับ Factory ที่ตรวจสอบ deployment แล้ว งานส่งธุรกรรมและยืนยันผลอยู่ใน [BE-0503](https://github.com/najaroenx/blockchain-reward-platform/issues/198)
 
@@ -223,10 +231,51 @@ RPC ต้องรองรับ `eth_call` แบบระบุ canonical bl
 หากอ่าน contract ไม่สำเร็จ Indexer จะลองใหม่จาก checkpoint เดิม หาก reorg ข้าม checkpoint
 ที่เผยแพร่แล้ว Indexer จะเข้าสู่ `MANUAL_REVIEW`
 
+### รัน backend แยกจาก RustEVM และทดสอบสร้างประเภทคูปอง
+
+ใช้ Docker Compose ที่รองรับ `!reset` และ Make รันจาก root ของ repo
+ใช้ชุดนี้เฉพาะเครื่องพัฒนา เพราะคีย์ของบัญชีทดสอบเป็นข้อมูลสาธารณะ
+
+```bash
+make local-chain-up
+make local-backend-up
+make local-coupon-test
+```
+
+`reward-chain` เปิด RustEVM chain ID `235` ที่ `127.0.0.1:8545`
+ใช้ image `bubbleentroni/rustevm:v1` สำหรับ `linux/arm64` เครื่อง x86 ต้องรองรับ ARM64 emulation
+ไฟล์ `sandbox/rustevm/genesis.json` มาจาก image นี้ โดยเปลี่ยน chain ID จาก `234` เป็น `235`
+เพื่อให้ worker ใช้คีย์ทดสอบได้ และเติมยอดเริ่มต้นให้ owner สำหรับจ่าย gas
+กำหนด `--dev.block-time 2s` เพื่อให้ indexer รอ finality ได้แม้ไม่มีธุรกรรมใหม่
+
+ส่วน `reward-rustevm-v2` ใช้ `compose.yaml` กับ `compose.local.yaml` และฐานข้อมูลแยก
+bootstrap รอ migration และ RPC แล้ว deploy สัญญาจาก `sandbox/rustevm/contracts` ในครั้งแรก
+ชุดนี้ใช้ Coupon Marketplace จาก `main` หลัง PR #15 ที่ `747cf5e` และใช้ Marketplace แบบ constructor
+เมื่อต้องสร้างไฟล์ deploy ใหม่ ให้ compile revision นี้ใน repo ของสัญญาก่อน
+แล้วรัน `SANDBOX_CONTRACTS_DIR=sandbox/rustevm/contracts npm run sandbox:sync-contracts` ใน repo นี้
+การเปิด backend ซ้ำจะใช้ deployment เดิมที่บันทึกไว้ใน volume
+
+worker กับ indexer ใช้ `http://chain:8545` ผ่านเครือข่าย `reward-blockchain-network` ที่ Compose ของ RustEVM สร้าง
+เปิด [Swagger](http://127.0.0.1:3000/docs) เพื่อเรียก API เองได้
+เมื่อ API เริ่มใหม่ให้ login อีกครั้ง เพราะคีย์ JWT เปลี่ยนทุกครั้ง
+
+แต่ละครั้งที่รัน `make local-coupon-test` สคริปต์จะ login ด้วยร้านตัวอย่างและสร้างข้อมูลใหม่ผ่าน
+`POST /v1/coupon-types` ตรวจว่า API ตอบ `202 REQUESTED` และ worker รับงานจาก outbox สำเร็จ
+จากนั้นรอให้ operation เป็น `FINALIZED` และ coupon เป็น `LIVE`
+สคริปต์เทียบ transaction hash และ type ID ใน PostgreSQL กับ event `CouponTypeCreated`
+และตรวจชื่อกับวันที่ผ่าน `getCouponData` บนเชน
+จำนวนที่กำหนดใน `totalSupply` อยู่ในฐานข้อมูล ขั้นตอนนี้ยังไม่ได้ mint คูปอง
+
+ดู log ด้วย `docker compose -p reward-rustevm-v2 -f compose.yaml -f compose.local.yaml logs --tail 50 bootstrap worker indexer`
+ใช้ `make local-backend-down` เพื่อหยุด backend โดยให้เชนทำงานต่อ
+เมื่อต้องการหยุดทั้งสองชุด ให้หยุด backend ก่อนแล้วรัน `make local-chain-down`
+คำสั่งเหล่านี้เก็บ volume ไว้ ใช้ข้อมูลเชน ฐานข้อมูล และ deployment ชุดเดียวกันเสมอ
+
 ### ทดสอบ Marketplace บน local chain
 
-ใช้ [contract revision 1dc42d5](https://github.com/corp-ais/blockchain-coupon-marketplace-loyalty/tree/1dc42d555046830c7320e46052696f62ab380dad)
-รัน `npm ci`, `npm run compile` และ `npx hardhat node --hostname 127.0.0.1` ใน repo ของ contract
+ใช้ [contract revision 747cf5e](https://github.com/corp-ais/blockchain-coupon-marketplace-loyalty/tree/747cf5e52d5b0a736a1e59a3608b3082d43031ed)
+revision นี้กำหนด Hardhat 2 ใน `package.json` แต่ lockfile ระบุ Hardhat 3
+ใช้ checkout แยกแล้วรัน `npm install --package-lock=false`, `npm run compile` และ `npx hardhat node --hostname 127.0.0.1` ใน repo ของ contract
 จากนั้นใช้ PostgreSQL ฐานทดสอบใหม่และคีย์ JWT สำหรับ local ตามขั้นตอนติดตั้งด้านบน
 แล้วรันจาก repo ของ backend
 

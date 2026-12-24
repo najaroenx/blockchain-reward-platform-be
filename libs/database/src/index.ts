@@ -13,3 +13,6 @@ export * from './entities/wallet.entity';
 export * from './entities/operation.entity';
 export * from './entities/operation-step.entity';
 export * from './entities/outbox.entity';
+export * from './entities/listing.entity';
+export * from './entities/listing-item.entity';
+export * from './entities/reservation.entity';

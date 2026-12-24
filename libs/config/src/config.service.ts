@@ -21,6 +21,20 @@ export class ConfigService {
     return this.env.POINT_TYPE_ADMISSION_ENABLED === 'true';
   }
 
+  get depositLimits() {
+    return {
+      min: this.env.DEPOSIT_MIN_SATANG,
+      max: this.env.DEPOSIT_MAX_SATANG,
+    };
+  }
+
+  get depositCheckoutRateLimit() {
+    return {
+      limit: this.env.DEPOSIT_CHECKOUT_RATE_LIMIT,
+      windowSeconds: this.env.DEPOSIT_CHECKOUT_RATE_WINDOW_SECONDS,
+    };
+  }
+
   get host(): string {
     return this.env.HOST;
   }
