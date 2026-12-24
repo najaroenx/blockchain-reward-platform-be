@@ -4,7 +4,7 @@
 
 Source repository: `corp-ais/blockchain-coupon-marketplace-loyalty`
 
-- `@app/contracts` ABI manifest revision: `1dc42d555046830c7320e46052696f62ab380dad` (`origin/feature/version2.0`).
+- `@app/contracts` ABI manifest revision: `747cf5e52d5b0a736a1e59a3608b3082d43031ed` (`origin/main`).
 - Local sandbox artifact revision: `a07b11b892ad2310374aab4303871bdc60b1b5aa` (`origin/main`).
 - Both revisions expose identical listing and delisting entry points and events:
   - `Coupon.setApprovalForAll(address operator, bool approved)` emits `ApprovalForAll(address indexed account, address indexed operator, bool approved)`.

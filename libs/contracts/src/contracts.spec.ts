@@ -13,7 +13,7 @@ import {
   contractAbiManifest,
 } from './index';
 
-const EXPECTED_REVISION = '1dc42d555046830c7320e46052696f62ab380dad';
+const EXPECTED_REVISION = '747cf5e52d5b0a736a1e59a3608b3082d43031ed';
 const ABI_DIRECTORY = join(__dirname, 'abi');
 const SHA256_ALGORITHM = 'sha256';
 const EXPECTED_CONTRACT_NAMES: readonly ContractAbiName[] = [

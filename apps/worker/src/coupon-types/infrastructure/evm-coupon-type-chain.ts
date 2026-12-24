@@ -1,11 +1,9 @@
+import { CouponAbi } from '@app/contracts';
 import { Interface } from 'ethers';
 import { EvmOwnerChain } from '../../infrastructure/evm-owner-chain';
 import { CouponTypeChain } from '../application/coupon-type-chain.port';
 
-const couponAbi = new Interface([
-  'function owner() view returns (address)',
-  'function createCouponType(string name, uint256 startDate, uint256 expireDate) returns (uint256)',
-]);
+const couponInterface = new Interface(CouponAbi);
 
 export async function connectCouponTypeChain(
   env: NodeJS.ProcessEnv,
@@ -17,7 +15,7 @@ export async function connectCouponTypeChain(
       CONTRACT_RUNTIME_HASH: env.COUPON_CONTRACT_RUNTIME_HASH,
       LOCAL_PRIVATE_KEY: env.COUPON_WORKER_LOCAL_PRIVATE_KEY,
     },
-    couponAbi,
+    couponInterface,
     'createCouponType',
     { allowBesu: true, localHosts: ['besu-node', 'chain'] },
   );
