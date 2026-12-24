@@ -7,7 +7,7 @@ import { z } from 'zod';
 
 const CONTRACT_REPOSITORY_URL =
   'https://github.com/corp-ais/blockchain-coupon-marketplace-loyalty';
-const PINNED_CONTRACT_REVISION = '1dc42d555046830c7320e46052696f62ab380dad';
+const PINNED_CONTRACT_REVISION = '747cf5e52d5b0a736a1e59a3608b3082d43031ed';
 const DEFAULT_DEPLOYMENT_STATUS = 'unverified';
 const CONTRACT_NAMES = [
   'Coupon',

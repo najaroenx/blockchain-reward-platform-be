@@ -26,6 +26,13 @@ ENV NODE_ENV=production
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --prefer-offline
 USER node
 
+FROM runtime AS local-tools
+USER root
+RUN mkdir /data /worker && chown node:node /data /worker
+USER node
+COPY sandbox ./sandbox
+COPY libs/contracts/src/abi ./libs/contracts/src/abi
+
 FROM runtime AS worker
 COPY --from=build-worker /app/dist/apps/worker ./dist/apps/worker
 CMD ["node", "dist/apps/worker/main.js"]

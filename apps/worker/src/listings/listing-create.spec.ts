@@ -1,6 +1,7 @@
 import { Wallet } from 'ethers';
 import {
   couponContractInterface,
+  encodeDelistCoupon,
   encodeListCoupon,
   encodeSetApprovalForAll,
   EvmMarketplaceChain,
@@ -76,6 +77,14 @@ describe('Worker listing-create helpers', () => {
     expect(decodedList?.args[1]).toBe(4n);
     expect(decodedList?.args[2]).toBe(250n);
     expect(String(decodedList?.args[3]).toLowerCase()).toBe(pointAddress);
+
+    const delistData = encodeDelistCoupon(42n);
+    const decodedDelist =
+      marketplaceContractInterfaces.Marketplace.parseTransaction({
+        data: delistData,
+      });
+    expect(decodedDelist?.name).toBe('delistCoupon');
+    expect(decodedDelist?.args[0]).toBe(42n);
   });
 
   it('resolves THB and deployed POINT payment tokens and rejects invalid tokens', async () => {

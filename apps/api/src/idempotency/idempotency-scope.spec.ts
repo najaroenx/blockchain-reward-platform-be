@@ -39,6 +39,18 @@ describe('persisted idempotency scopes', () => {
         actor,
       }),
     ).toBe('merchant:mch_1');
+    expect(
+      idempotencyScope({
+        operation: IdempotencyOperation.DELIST_LISTING,
+        actor: { kind: 'merchant', id: 'mch_1' },
+      }),
+    ).toBe('merchant:mch_1:DELETE:/api/v1/listings');
+    expect(
+      idempotencyScope({
+        operation: IdempotencyOperation.DELIST_LISTING,
+        actor: { kind: 'admin', id: 'plat_1' },
+      }),
+    ).toBe('admin:plat_1:DELETE:/api/v1/listings');
   });
 
   it('keeps separate keys per caller for point types and redemptions', () => {

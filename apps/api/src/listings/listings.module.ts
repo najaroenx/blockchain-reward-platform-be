@@ -24,9 +24,14 @@ import {
   SellerNotActiveException,
   SellerWalletNotReadyException,
 } from './application/exceptions/create-listing.exceptions';
+import {
+  ListingBusyException,
+  ListingNotActiveException,
+} from './application/exceptions/delist-listing.exceptions';
 import { ListingNotFoundException } from './application/exceptions/listing-not-found.exception';
 import { ProjectionUnavailableException } from './application/exceptions/projection-unavailable.exception';
 import { SqlListingCreate } from './infrastructure/sql-listing-create';
+import { SqlListingDelist } from './infrastructure/sql-listing-delist';
 import { SqlListingReader } from './infrastructure/sql-listing-reader';
 import { BuyListingController } from './presentation/buy-listing.controller';
 import { CreateListingController } from './presentation/create-listing.controller';
@@ -71,6 +76,8 @@ registerException(
   422,
   'insufficient_coupon_balance',
 );
+registerException(ListingNotActiveException, 409, 'LISTING_NOT_ACTIVE');
+registerException(ListingBusyException, 409, 'LISTING_BUSY');
 
 @Module({
   imports: [
@@ -90,6 +97,7 @@ registerException(
   providers: [
     SqlListingReader,
     SqlListingCreate,
+    SqlListingDelist,
     {
       provide: CatalogUseCase,
       useFactory: (reader: SqlListingReader) => new CatalogUseCase(reader),
@@ -103,7 +111,9 @@ registerException(
     },
     {
       provide: DelistListingUseCase,
-      useFactory: () => new DelistListingUseCase(),
+      useFactory: (delister: SqlListingDelist) =>
+        new DelistListingUseCase(delister),
+      inject: [SqlListingDelist],
     },
   ],
 })

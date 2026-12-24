@@ -14,6 +14,10 @@ import {
   listingCreateKind,
   prepareListingCreate,
 } from './listings/prepare-listing-create.handler';
+import {
+  listingDeleteKind,
+  prepareListingDelete,
+} from './listings/prepare-listing-delete.handler';
 import { OperationHandler } from './runtime/outbox';
 import { WorkerSettings } from './runtime/settings';
 import { connectThbChain } from './thb-mint/thb-chain';
@@ -51,6 +55,7 @@ async function bootstrap() {
       const marketplace = await connectMarketplaceChain(env);
       chains.push(marketplace);
       handlers.set(listingCreateKind, prepareListingCreate(marketplace));
+      handlers.set(listingDeleteKind, prepareListingDelete(marketplace));
       providers.push({
         provide: ListingCreateCoordinator,
         useFactory: () =>

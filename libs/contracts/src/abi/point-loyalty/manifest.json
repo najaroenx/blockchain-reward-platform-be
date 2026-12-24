@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/subtawe/blockchain_point_loyalty",
+  "revision": "af87d7e05cf73bd457d11ac04796d52b233da6fb",
+  "deployment_status": "unverified",
+  "contracts": {
+    "PointToken.json": "e02e74c2ecafd715d83a2a030ba087745da562e0546c410459a72f5e741f1f90",
+    "PointTokenFactory.json": "88fbb1ddf63d11aa64bea69d1f3aec4bf27dcdb57bc5d6ad55fee42fc449cdf4",
+    "UpgradablePointFactory.json": "b84ec793dcdfce79703031e175bae51456b4701b884ecde5aa8a70037dd1c29e"
+  }
+}

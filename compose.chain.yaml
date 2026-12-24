@@ -1,0 +1,21 @@
+name: reward-chain
+services:
+  chain:
+    image: bubbleentroni/rustevm:v1
+    platform: linux/arm64
+    command: ["--dev.block-time", "2s"]
+    volumes:
+      - rustevm-data:/data
+      - ./sandbox/rustevm/genesis.json:/app/config/genesis.json:ro
+    ports:
+      - "127.0.0.1:${LOCAL_RPC_PORT:-8545}:8545"
+    networks:
+      - blockchain
+
+networks:
+  blockchain:
+    name: reward-blockchain-network
+    driver: bridge
+
+volumes:
+  rustevm-data:

@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { postgresTransaction } from '../infrastructure/postgres-transaction';
 import { WorkerTransaction } from '../runtime/outbox';
 import {
+  encodeDelistCoupon,
   encodeListCoupon,
   encodeSetApprovalForAll,
   MarketplaceChainPort,
@@ -21,6 +22,11 @@ import {
   resolveListingPaymentToken,
   setApprovalStepName,
 } from './prepare-listing-create.handler';
+import {
+  delistCouponStepName,
+  listingDeleteKind,
+  loadListingDeleteTarget,
+} from './prepare-listing-delete.handler';
 import { signSellerStep } from './sign-seller-step';
 
 const broadcastCandidateSchema = z.object({
@@ -86,6 +92,7 @@ export class ListingCreateCoordinator
     if (await this.broadcastApprovalStep()) return true;
     if (await this.signListCouponStep()) return true;
     if (await this.broadcastListCouponStep()) return true;
+    if (await this.broadcastDelistCouponStep()) return true;
     return false;
   }
 
@@ -339,6 +346,87 @@ export class ListingCreateCoordinator
 
       this.logger.log({
         event: 'listing_create_submitted',
+        operationId: candidate.operation_id,
+        txHash: candidate.tx_hash,
+      });
+      return true;
+    });
+  }
+
+  private broadcastDelistCouponStep(): Promise<boolean> {
+    return postgresTransaction(this.pool, async (client) => {
+      const { rows } = await client.query(
+        `SELECT s.id AS step_id,
+                s.operation_id,
+                o.status AS operation_status,
+                s.status AS step_status,
+                s.signer_address,
+                s.raw_tx,
+                s.tx_hash
+           FROM operation_step s
+           JOIN operation o ON o.id = s.operation_id
+           JOIN signer ON signer.address = s.signer_address AND signer.enabled
+          WHERE o.kind = $1
+            AND o.status IN ('PENDING', 'ORPHANED')
+            AND s.step_index = 1
+            AND s.name = $2
+            AND s.status = o.status
+            AND s.raw_tx IS NOT NULL
+            AND s.tx_hash IS NOT NULL
+          ORDER BY s.signer_address, s.nonce
+          LIMIT 1
+          FOR UPDATE OF o, s SKIP LOCKED`,
+        [listingDeleteKind, delistCouponStepName],
+      );
+      if (rows.length === 0) return false;
+
+      const candidate = broadcastCandidateSchema.parse(rows[0]);
+      const target = await loadListingDeleteTarget(
+        asWorkerTransaction(client),
+        candidate.operation_id,
+        this.chain.marketplaceAddress,
+      );
+      if (candidate.signer_address.toLowerCase() !== target.wallet_address) {
+        throw new Error(
+          'delistCoupon step signer does not match seller wallet.',
+        );
+      }
+
+      const expectedData = encodeDelistCoupon(
+        BigInt(target.chain_listing_id),
+        this.chain.marketplaceAbiName,
+      );
+      await this.chain.broadcastStep({
+        raw: candidate.raw_tx,
+        hash: candidate.tx_hash,
+        from: target.wallet_address,
+        to: this.chain.marketplaceAddress,
+        expectedData,
+      });
+
+      await client.query(
+        `UPDATE operation_step
+            SET status = 'SUBMITTED',
+                submitted_at = coalesce(submitted_at, clock_timestamp())
+          WHERE id = $1`,
+        [candidate.step_id],
+      );
+      await client.query(
+        `SELECT set_config('app.operation_actor', 'SYSTEM', true),
+                set_config('app.operation_event_tx_hash', $1, true),
+                set_config('app.operation_event_metadata', $2, true)`,
+        [
+          candidate.tx_hash,
+          JSON.stringify({ stepName: delistCouponStepName, stepIndex: 1 }),
+        ],
+      );
+      await client.query(
+        `UPDATE operation SET status = 'SUBMITTED' WHERE id = $1`,
+        [candidate.operation_id],
+      );
+
+      this.logger.log({
+        event: 'listing_delete_submitted',
         operationId: candidate.operation_id,
         txHash: candidate.tx_hash,
       });

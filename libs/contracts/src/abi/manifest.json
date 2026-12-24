@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/corp-ais/blockchain-coupon-marketplace-loyalty",
-  "revision": "1dc42d555046830c7320e46052696f62ab380dad",
+  "revision": "747cf5e52d5b0a736a1e59a3608b3082d43031ed",
   "deployment_status": "unverified",
   "contracts": {
     "Coupon.json": "4fa12c45aba59566a8d91f428b98174201fef52e7cfc86f98bbbb9e2f927f8f2",
