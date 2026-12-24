@@ -5,6 +5,10 @@ import MarketplaceUpgradeableJson = require('./abi/MarketplaceUpgradeable.json')
 import ThbJson = require('./abi/THB.json');
 import VaultJson = require('./abi/Vault.json');
 import manifestJson = require('./abi/manifest.json');
+import PointTokenJson = require('./abi/point-loyalty/PointToken.json');
+import PointTokenFactoryJson = require('./abi/point-loyalty/PointTokenFactory.json');
+import UpgradablePointFactoryJson = require('./abi/point-loyalty/UpgradablePointFactory.json');
+import pointLoyaltyManifestJson = require('./abi/point-loyalty/manifest.json');
 
 export interface ContractAbiManifest {
   readonly repository: string;
@@ -31,6 +35,13 @@ export const CONTRACT_ABIS = {
 export type ContractAbiName = keyof typeof CONTRACT_ABIS;
 
 export const contractAbiManifest: ContractAbiManifest = manifestJson;
+
+export const PointTokenAbi: InterfaceAbi = PointTokenJson;
+export const PointTokenFactoryAbi: InterfaceAbi = PointTokenFactoryJson;
+export const UpgradablePointFactoryAbi: InterfaceAbi =
+  UpgradablePointFactoryJson;
+export const pointLoyaltyAbiManifest: ContractAbiManifest =
+  pointLoyaltyManifestJson;
 
 // Sandbox image 95562169760e runs the Ownable THB from a07b11b.
 export const sandboxThbRuntimeHash =

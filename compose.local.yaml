@@ -1,0 +1,83 @@
+x-database: &database
+  DATABASE_URL: postgresql://reward:local-development-only@postgres:5432/reward
+
+x-chain-client: &chain-client
+  env_file: !reset []
+  depends_on:
+    bootstrap:
+      condition: service_completed_successfully
+  networks: [default, rpc]
+
+x-chain-env: &chain-env
+  <<: *database
+  APP_ENV: development
+  RPC_URL: http://chain:8545
+
+services:
+  postgres:
+    ports: !reset []
+
+  migrate:
+    environment: *database
+
+  bootstrap:
+    build:
+      context: .
+      target: local-tools
+    command: ["node", "sandbox/bootstrap.mjs"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *chain-env
+      SANDBOX_CONTRACTS_DIR: /app/sandbox/rustevm/contracts
+      SANDBOX_SPLIT_BACKEND: "true"
+      API_URL: http://api:3000
+    networks: [default, rpc]
+    volumes:
+      - deployment:/data
+      - worker-config:/worker
+
+  api:
+    env_file: !reset []
+    environment:
+      <<: *database
+      APP_ENV: development
+    command:
+      - node
+      - -e
+      - |
+        const { privateKey } = require('node:crypto').generateKeyPairSync('ec', { namedCurve: 'P-256' });
+        process.env.AUTH_SIGNING_PRIVATE_KEY_PEM = privateKey.export({ type: 'pkcs8', format: 'pem' });
+        require('./dist/apps/api/main.js');
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/readyz').then(r => { if (!r.ok) process.exit(1) })"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    <<: *chain-client
+    environment: *chain-env
+    volumes:
+      - worker-config:/worker:ro
+    command: ["node", "--env-file=/worker/worker.env", "dist/apps/worker/main.js"]
+
+  indexer:
+    <<: *chain-client
+    environment: *chain-env
+    volumes:
+      - deployment:/data:ro
+    command: ["node", "--env-file=/data/indexer.env", "dist/apps/indexer/main.js"]
+
+networks:
+  rpc:
+    external: true
+    name: reward-blockchain-network
+
+volumes:
+  deployment:
+  worker-config:

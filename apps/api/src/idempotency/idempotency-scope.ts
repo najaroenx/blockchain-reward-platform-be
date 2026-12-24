@@ -4,6 +4,7 @@ import type { Subject } from '../auth/domain/subject';
 export enum IdempotencyOperation {
   CREATE_DEPOSIT = 'CREATE_DEPOSIT',
   CREATE_LISTING = 'CREATE_LISTING',
+  DELIST_LISTING = 'DELIST_LISTING',
   CREATE_COUPON_TYPE = 'CREATE_COUPON_TYPE',
   CREATE_POINT_TYPE = 'CREATE_POINT_TYPE',
   REDEEM_COUPON = 'REDEEM_COUPON',
@@ -25,6 +26,13 @@ export type IdempotencyContext =
       };
     }
   | {
+      readonly operation: IdempotencyOperation.DELIST_LISTING;
+      readonly actor: {
+        readonly kind: 'merchant' | 'customer' | 'admin';
+        readonly id: string;
+      };
+    }
+  | {
       readonly operation: IdempotencyOperation.CREATE_COUPON_TYPE;
       readonly actor: { readonly merchantId: string };
     };
@@ -42,6 +50,8 @@ export function idempotencyScope(context: IdempotencyContext): string {
       return `merchant:${context.actor.merchantId}`;
     case IdempotencyOperation.CREATE_LISTING:
       return `${context.actor.kind.toLowerCase()}:${context.actor.id}`;
+    case IdempotencyOperation.DELIST_LISTING:
+      return `${context.actor.kind}:${context.actor.id}:DELETE:/api/v1/listings`;
   }
 }
 

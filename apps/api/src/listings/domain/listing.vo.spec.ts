@@ -1,7 +1,9 @@
 import {
   calculateListingTotalPrice,
+  delistActorScope,
   isPositiveUint256,
   isValidListingQuantity,
+  LISTING_DELIST_STEPS,
 } from './listing.vo';
 
 describe('listing.vo', () => {
@@ -41,6 +43,15 @@ describe('listing.vo', () => {
       expect(calculateListingTotalPrice('80000000000000000000', 5)).toBe(
         '400000000000000000000',
       );
+    });
+  });
+
+  describe('delist helpers', () => {
+    it('defines single-step delistCoupon and formats actor_scope for merchant, customer, and admin', () => {
+      expect(LISTING_DELIST_STEPS).toEqual(['delistCoupon']);
+      expect(delistActorScope('merchant', 'mch_1')).toBe('merchant:mch_1');
+      expect(delistActorScope('customer', 'cus_1')).toBe('customer:cus_1');
+      expect(delistActorScope('admin', 'adm_1')).toBe('admin:adm_1');
     });
   });
 });

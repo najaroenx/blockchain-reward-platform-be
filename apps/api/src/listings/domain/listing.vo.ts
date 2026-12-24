@@ -46,6 +46,22 @@ export const LISTING_CREATE_STEPS = [
   ListingStepName.LIST_COUPON,
 ] as const;
 
+/**
+ * Verified on-chain step for `LISTING_DELETE` against `Marketplace`:
+ * `delistCoupon(uint256 listingId)` deactivates the listing and returns unsold
+ * ERC-1155 coupons to the seller in a single atomic transaction.
+ */
+export const LISTING_DELIST_STEPS = [ListingStepName.DELIST_COUPON] as const;
+
+export type DelistActorScopeKind = 'merchant' | 'customer' | 'admin';
+
+export function delistActorScope(
+  kind: DelistActorScopeKind,
+  id: string,
+): string {
+  return `${kind}:${id}`;
+}
+
 export const LISTING_MIN_QUANTITY = 1;
 export const LISTING_MAX_QUANTITY = 500;
 
