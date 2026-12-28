@@ -90,12 +90,15 @@ export const ApiEnvSchema = z
       .default(DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECONDS),
     MERCHANT_WALLET_KMS_REGION: z.string().trim().min(1).optional(),
     MERCHANT_SIGNUP_IP_LIMIT: z.coerce.number().int().positive().default(30),
-    // Auth JWT signing — deliberately named apart from the worker's
+    // Auth JWT signing: deliberately named apart from the worker's
     // KMS_KEY_ARN/KMS_REGION (transaction signing), which FORBIDDEN_FOR_API
     // below keeps out of this role entirely. A different KMS key/purpose.
     AUTH_SIGNING_KEY_ID: z.string().optional(),
     AUTH_SIGNING_KMS_REGION: z.string().optional(),
     AUTH_SIGNING_PRIVATE_KEY_PEM: z.string().optional(),
+    AUTH_VAULT_ADDR: z.string().url().optional(),
+    AUTH_VAULT_TOKEN: z.string().trim().min(1).optional(),
+    AUTH_VAULT_TRANSIT_KEY: z.string().trim().min(1).optional(),
     AUTH_JWT_ISSUER: z.string().trim().min(1).optional(),
     AUTH_JWT_AUDIENCE: z.string().trim().min(1).optional(),
     COUPON_REDEEM_ENABLED: z.enum(['true', 'false']).default('false'),
@@ -157,24 +160,71 @@ export const ApiEnvSchema = z
         message: 'DEPOSIT_MIN_SATANG must not exceed DEPOSIT_MAX_SATANG',
       });
     }
-    if (value.APP_ENV === 'production') {
-      if (!value.AUTH_SIGNING_KEY_ID) {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'AUTH_SIGNING_KEY_ID is required in production',
-        });
-      }
-      if (!value.AUTH_SIGNING_KMS_REGION) {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'AUTH_SIGNING_KMS_REGION is required in production',
-        });
-      }
-    } else if (!value.AUTH_SIGNING_PRIVATE_KEY_PEM) {
+    const vaultFields = [
+      value.AUTH_VAULT_ADDR,
+      value.AUTH_VAULT_TOKEN,
+      value.AUTH_VAULT_TRANSIT_KEY,
+    ];
+    const hasAnyVault = vaultFields.some(Boolean);
+    const hasAllVault = vaultFields.every(Boolean);
+    if (hasAnyVault && !hasAllVault) {
       ctx.addIssue({
         code: 'custom',
-        message: 'AUTH_SIGNING_PRIVATE_KEY_PEM is required outside production',
+        message:
+          'AUTH_VAULT_ADDR, AUTH_VAULT_TOKEN, and AUTH_VAULT_TRANSIT_KEY must be set together',
       });
+    }
+
+    const hasAnyKms = Boolean(
+      value.AUTH_SIGNING_KEY_ID || value.AUTH_SIGNING_KMS_REGION,
+    );
+    const hasAllKms = Boolean(
+      value.AUTH_SIGNING_KEY_ID && value.AUTH_SIGNING_KMS_REGION,
+    );
+    if (hasAnyKms && !hasAllKms) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'AUTH_SIGNING_KEY_ID and AUTH_SIGNING_KMS_REGION must be set together',
+      });
+    }
+    if (hasAnyVault && hasAnyKms) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'Vault Transit and AWS KMS auth signing cannot be configured together',
+      });
+    }
+
+    if (value.APP_ENV === 'production') {
+      if (!value.AUTH_JWT_ISSUER || !value.AUTH_JWT_AUDIENCE) {
+        ctx.addIssue({
+          code: 'custom',
+          message:
+            'AUTH_JWT_ISSUER and AUTH_JWT_AUDIENCE are required in production',
+        });
+      }
+      if (value.AUTH_SIGNING_PRIVATE_KEY_PEM) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'AUTH_SIGNING_PRIVATE_KEY_PEM must not be set in production',
+        });
+      }
+      if (!hasAllVault && !hasAllKms && !hasAnyVault && !hasAnyKms) {
+        ctx.addIssue({
+          code: 'custom',
+          message:
+            'Either Vault Transit or AWS KMS auth signing configuration is required in production',
+        });
+      }
+    } else if (!value.AUTH_SIGNING_PRIVATE_KEY_PEM && !hasAllVault) {
+      if (!hasAnyVault) {
+        ctx.addIssue({
+          code: 'custom',
+          message:
+            'AUTH_SIGNING_PRIVATE_KEY_PEM or Vault Transit is required outside production',
+        });
+      }
     }
   });
 

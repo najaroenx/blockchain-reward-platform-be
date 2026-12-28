@@ -8,18 +8,20 @@ import { derToRaw, signToken, TokenBinding } from './jwt';
  * never leaves KMS. Deliberately a different key from the worker's
  * KMS_KEY_ARN (transaction signing); see FORBIDDEN_FOR_API in libs/config.
  *
- * Uses MessageType: 'RAW' so KMS hashes the signing input itself — same as
- * the local-PEM signer's createSign('SHA256'). (MessageType: 'DIGEST' would
- * require pre-hashing client-side, but Node has no public API for a true
- * raw/no-rehash ECDSA sign over an already-computed digest, so 'RAW' is both
- * simpler and the only option Node can produce a matching verification for.)
+ * Uses MessageType: 'RAW' so KMS hashes the signing input itself, matching
+ * Node's createVerify('SHA256').
  */
 export class KmsTokenSigner implements TokenSignerPort {
   constructor(
     private readonly client: KMSClient,
     private readonly keyId: string,
+    private readonly kid: string,
     private readonly binding?: TokenBinding,
-  ) {}
+  ) {
+    if (!kid) {
+      throw new Error('KmsTokenSigner requires a non-empty kid');
+    }
+  }
 
   async sign(
     subject: Subject,
@@ -45,6 +47,7 @@ export class KmsTokenSigner implements TokenSignerPort {
         return derToRaw(Buffer.from(result.Signature));
       },
       this.binding,
+      this.kid,
     );
   }
 }

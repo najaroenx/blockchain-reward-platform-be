@@ -83,6 +83,15 @@ export class ConfigService {
     return this.env.AUTH_SIGNING_PRIVATE_KEY_PEM;
   }
 
+  get authVaultTransit():
+    | { addr: string; token: string; keyName: string }
+    | undefined {
+    const addr = this.env.AUTH_VAULT_ADDR;
+    const token = this.env.AUTH_VAULT_TOKEN;
+    const keyName = this.env.AUTH_VAULT_TRANSIT_KEY;
+    return addr && token && keyName ? { addr, token, keyName } : undefined;
+  }
+
   get authTokenBinding() {
     const issuer = this.env.AUTH_JWT_ISSUER;
     const audience = this.env.AUTH_JWT_AUDIENCE;

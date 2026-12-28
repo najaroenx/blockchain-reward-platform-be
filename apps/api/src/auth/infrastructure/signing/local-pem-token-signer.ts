@@ -1,14 +1,20 @@
-import { createSign, KeyObject } from 'node:crypto';
+import { createPublicKey, createSign, KeyObject } from 'node:crypto';
 import { TokenSignerPort } from '../../application/ports/token-signer.port';
 import { Subject } from '../../domain/subject';
+import { toPublicJwk } from './jwk.util';
 import { signToken, TokenBinding } from './jwt';
 
-/** Dev/test signer: an EC P-256 private key held on disk, not in KMS. */
+/** Dev/test signer: an EC P-256 private key held locally, not in KMS or Vault. */
 export class LocalPemTokenSigner implements TokenSignerPort {
+  private readonly kid: string;
+
   constructor(
     private readonly privateKey: KeyObject,
     private readonly binding?: TokenBinding,
-  ) {}
+    kid?: string,
+  ) {
+    this.kid = kid ?? toPublicJwk(createPublicKey(privateKey)).kid;
+  }
 
   async sign(
     subject: Subject,
@@ -28,6 +34,7 @@ export class LocalPemTokenSigner implements TokenSignerPort {
         );
       },
       this.binding,
+      this.kid,
     );
   }
 }

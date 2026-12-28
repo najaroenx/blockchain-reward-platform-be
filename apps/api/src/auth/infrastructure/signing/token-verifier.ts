@@ -5,6 +5,7 @@ import {
   VerifiedToken,
 } from '../../application/ports/token-verifier.port';
 import { SubjectKind } from '../../domain/subject';
+import { toPublicJwk } from './jwk.util';
 import { base64urlDecode, TokenBinding } from './jwt';
 
 interface Claims {
@@ -31,14 +32,18 @@ function isClaims(value: unknown): value is Claims {
 }
 
 /**
- * Verifies an ES256 JWS. Works for tokens from either signer — verification
- * only ever needs the public key, never KMS or the private key itself.
+ * Verifies an ES256 JWS against the configured public key without calling
+ * Vault or KMS at request time.
  */
 export class Es256TokenVerifier implements TokenVerifierPort {
+  private readonly expectedKid: string;
+
   constructor(
     private readonly publicKey: KeyObject,
     private readonly binding?: TokenBinding,
-  ) {}
+  ) {
+    this.expectedKid = toPublicJwk(publicKey).kid;
+  }
 
   async verify(accessToken: string): Promise<VerifiedToken> {
     try {
@@ -48,9 +53,17 @@ export class Es256TokenVerifier implements TokenVerifierPort {
       }
       const [headerB64, payloadB64, signatureB64] = parts;
 
-      const header = JSON.parse(base64urlDecode(headerB64).toString('utf8'));
-      if (header.alg !== 'ES256') {
+      const header = JSON.parse(
+        base64urlDecode(headerB64).toString('utf8'),
+      ) as Record<string, unknown> | null;
+      if (!header || typeof header !== 'object' || header.alg !== 'ES256') {
         throw new Error('unsupported alg');
+      }
+      if (
+        header.kid !== undefined &&
+        (typeof header.kid !== 'string' || header.kid !== this.expectedKid)
+      ) {
+        throw new Error('unexpected kid');
       }
 
       const payload = JSON.parse(base64urlDecode(payloadB64).toString('utf8'));

@@ -33,11 +33,18 @@ import { Argon2PasswordHasher } from './infrastructure/hashing/argon2-password-h
 import { SqlAdminAccountReader } from './infrastructure/sql-admin-account-reader';
 import { SqlAuthSessionStore } from './infrastructure/sql-auth-session-store';
 import { SqlLoginAttemptTracker } from './infrastructure/sql-login-attempt-tracker';
-import { tokenSigningProviders } from './infrastructure/signing/token-signing.provider';
+import {
+  PUBLIC_JWKS,
+  tokenSigningProviders,
+} from './infrastructure/signing/token-signing.provider';
+import type { PublicJwk } from './infrastructure/signing/jwk.util';
 import { AdminSessionAuthorizer } from './infrastructure/admin-session-authorizer';
 import { RolesGuard } from './presentation/guards/roles.guard';
 import { AuthController } from './presentation/auth.controller';
 import { BearerAuthGuard } from './presentation/guards/bearer-auth.guard';
+
+export { PUBLIC_JWKS };
+export type { PublicJwk };
 
 registerException(InvalidAdminSessionException, 401, 'UNAUTHENTICATED');
 registerException(RoleForbiddenException, 403, 'FORBIDDEN');
@@ -65,6 +72,7 @@ registerException(SessionCompromisedException, 401, 'SESSION_COMPROMISED');
   controllers: [AuthController],
   exports: [
     TOKEN_VERIFIER,
+    PUBLIC_JWKS,
     BearerAuthGuard,
     RolesGuard,
     AdminSessionAuthorizer,

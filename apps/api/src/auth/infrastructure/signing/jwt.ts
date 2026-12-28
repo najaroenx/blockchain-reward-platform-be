@@ -15,8 +15,7 @@ export function base64urlDecode(input: string): Buffer {
 
 /**
  * Builds the ES256 JWS compact serialization, deferring only the raw
- * (not DER) r||s signature bytes to `signRaw` — the one step that differs
- * between the local-PEM and KMS-backed signers.
+ * (not DER) r||s signature bytes to `signRaw`.
  */
 export async function signToken(
   subject: Subject,
@@ -24,9 +23,13 @@ export async function signToken(
   expiresInSeconds: number,
   signRaw: (signingInput: Buffer) => Promise<Buffer>,
   binding?: TokenBinding,
+  kid?: string,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
-  const header = { alg: 'ES256', typ: 'JWT' };
+  const header =
+    kid !== undefined
+      ? { alg: 'ES256', typ: 'JWT', kid }
+      : { alg: 'ES256', typ: 'JWT' };
   const payload: Record<string, unknown> = {
     sub: subject.id,
     kind: subject.kind,
@@ -49,12 +52,11 @@ export async function signToken(
 }
 
 /**
- * AWS KMS's Sign API always returns an ECDSA signature DER-encoded
- * (SEQUENCE { INTEGER r, INTEGER s }); JOSE/ES256 wants the raw,
- * fixed-width r||s concatenation instead.
+ * AWS KMS and Vault Transit return ASN.1 DER ECDSA signatures
+ * (SEQUENCE { INTEGER r, INTEGER s }); JOSE ES256 requires fixed-width r||s.
  */
 export function derToRaw(der: Buffer, coordinateSize = 32): Buffer {
-  if (der[0] !== 0x30) {
+  if (der.length < 6 || der[0] !== 0x30) {
     throw new Error('invalid DER signature: expected a SEQUENCE');
   }
   let offset = 2;
@@ -64,14 +66,20 @@ export function derToRaw(der: Buffer, coordinateSize = 32): Buffer {
   }
 
   function readInteger(pos: number): { value: Buffer; next: number } {
-    if (der[pos] !== 0x02) {
+    if (pos + 2 > der.length || der[pos] !== 0x02) {
       throw new Error('invalid DER signature: expected an INTEGER');
     }
     const len = der[pos + 1];
     const start = pos + 2;
+    if (start + len > der.length) {
+      throw new Error('invalid DER signature: truncated INTEGER');
+    }
     let bytes = der.subarray(start, start + len);
     while (bytes.length > coordinateSize && bytes[0] === 0) {
       bytes = bytes.subarray(1);
+    }
+    if (bytes.length > coordinateSize) {
+      throw new Error('invalid DER signature: coordinate exceeds curve size');
     }
     const padded = Buffer.alloc(coordinateSize);
     bytes.copy(padded, coordinateSize - bytes.length);
@@ -80,5 +88,8 @@ export function derToRaw(der: Buffer, coordinateSize = 32): Buffer {
 
   const r = readInteger(offset);
   const s = readInteger(r.next);
+  if (s.next !== der.length) {
+    throw new Error('invalid DER signature: trailing bytes');
+  }
   return Buffer.concat([r.value, s.value]);
 }
