@@ -12,14 +12,16 @@ import { registerException } from '../common/http/exception-registry';
 import { AuthService } from './application/auth.service';
 import {
   AccountLockedException,
-  InvalidAdminSessionException,
-  RoleForbiddenException,
   AuthUnavailableException,
+  EmailTakenException,
+  InvalidAdminSessionException,
   InvalidCredentialsException,
   LoginRateLimitedException,
+  MerchantRequiredException,
   RefreshTokenExpiredException,
   RefreshTokenInvalidException,
   RefreshTokenRevokedException,
+  RoleForbiddenException,
   SessionCompromisedException,
 } from './application/exceptions/auth.exceptions';
 import {
@@ -39,6 +41,8 @@ import { BearerAuthGuard } from './presentation/guards/bearer-auth.guard';
 
 registerException(InvalidAdminSessionException, 401, 'UNAUTHENTICATED');
 registerException(RoleForbiddenException, 403, 'FORBIDDEN');
+registerException(MerchantRequiredException, 403, 'MERCHANT_REQUIRED');
+registerException(EmailTakenException, 409, 'EMAIL_TAKEN');
 registerException(AccountLockedException, 423, 'ACCOUNT_LOCKED');
 registerException(LoginRateLimitedException, 429, 'RATE_LIMITED');
 registerException(AuthUnavailableException, 503, 'AUTH_UNAVAILABLE');

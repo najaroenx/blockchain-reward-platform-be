@@ -65,3 +65,15 @@ export class InvalidAdminSessionException extends Error {
     super('A current administrator session is required.');
   }
 }
+
+export class EmailTakenException extends Error {
+  constructor() {
+    super('อีเมลนี้ถูกใช้สมัครไปแล้ว');
+  }
+}
+
+export class MerchantRequiredException extends Error {
+  constructor(message = 'ต้องสร้างร้านค้าก่อนใช้งานคำสั่งนี้') {
+    super(message);
+  }
+}

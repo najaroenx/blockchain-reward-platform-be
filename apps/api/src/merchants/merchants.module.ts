@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { KMSClient } from '@aws-sdk/client-kms';
 import { ConfigService } from '@app/config';
+import { AuthModule } from '../auth/auth.module';
 import { Argon2PasswordHasher } from '../auth/infrastructure/hashing/argon2-password-hasher';
 import {
   IdempotencyInProgressException,
@@ -12,6 +13,7 @@ import { GetMerchantUseCase } from './application/get-merchant.use-case';
 import {
   AdminEmailConflictException,
   InvalidMerchantSignupException,
+  MerchantAlreadyBoundException,
   MerchantNotFoundException,
   MerchantSignupUnavailableException,
   MerchantWalletUnavailableException,
@@ -34,6 +36,11 @@ registerException(
 );
 registerException(InvalidMerchantSignupException, 400, 'VALIDATION_FAILED');
 registerException(AdminEmailConflictException, 409, 'EMAIL_TAKEN');
+registerException(
+  MerchantAlreadyBoundException,
+  409,
+  'MERCHANT_ALREADY_EXISTS',
+);
 registerException(MerchantNotFoundException, 404, 'merchant_not_found');
 registerException(
   MerchantSignupUnavailableException,
@@ -56,14 +63,8 @@ registerException(
   'IDEMPOTENCY_KEY_IN_PROGRESS',
 );
 
-/**
- * `domain`/`application` stay framework-free (OnboardMerchantUseCase,
- * GetMerchantUseCase) — this module only wires their port implementations.
- * Real on-chain provisioning (Phase 2 in IMPLEMENTATION_PLAN.md) is not
- * built yet; `LocalWalletProvisioner` is a dev/test-only stand-in.
- */
 @Module({
-  imports: [IdempotencyModule],
+  imports: [AuthModule, IdempotencyModule],
   controllers: [MerchantsController],
   providers: [
     SqlMerchantRepository,

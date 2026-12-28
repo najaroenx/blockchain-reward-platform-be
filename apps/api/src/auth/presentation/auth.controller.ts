@@ -1,17 +1,24 @@
+import { performance } from 'node:perf_hooks';
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
+  Optional,
   Post,
-  Delete,
   Req,
   Res,
   UseGuards,
+  ValidationPipe,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiBody,
+  ApiConflictResponse,
+  ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
   ApiResponse,
@@ -19,6 +26,7 @@ import {
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { ConfigService } from '@app/config';
 import { Request, Response } from 'express';
 import {
   AuthService,
@@ -40,6 +48,8 @@ import {
   LoginResponseDto,
   toLoginResponse,
 } from './dto/login-response.dto';
+import { RegisterRequestDto } from './dto/register-request.dto';
+import { RegisterResponseDto } from './dto/register-response.dto';
 import {
   RefreshResponseDto,
   toRefreshResponse,
@@ -49,11 +59,28 @@ import {
   toSessionsResponse,
 } from './dto/sessions-response.dto';
 import { BearerAuthGuard } from './guards/bearer-auth.guard';
-import { ipHash } from './ip-hash.util';
+import { clientIp, ipHash } from './ip-hash.util';
 import { VerifiedToken } from '../application/ports/token-verifier.port';
 
 const REFRESH_COOKIE = 'refresh_token';
 export const COOKIE_PATH = '/api/v1/auth';
+const REGISTER_WINDOW_MS = 60_000;
+const REGISTER_MAX_PEERS = 4_096;
+
+const registerBodyPipe = new ValidationPipe({
+  expectedType: RegisterRequestDto,
+  transform: true,
+  whitelist: true,
+  forbidNonWhitelisted: true,
+  exceptionFactory: (errors) =>
+    new BadRequestException({
+      code: 'VALIDATION_FAILED',
+      message:
+        errors
+          .flatMap((error) => Object.values(error.constraints ?? {}))
+          .join('; ') || 'Invalid registration request.',
+    }),
+});
 
 const retryAfterHeader = {
   'Retry-After': {
@@ -78,7 +105,109 @@ function setRefreshCookie(
 
 @Controller('api/v1/auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  private readonly registerHits = new Map<string, number[]>();
+
+  constructor(
+    private readonly authService: AuthService,
+    @Optional() private readonly config?: ConfigService,
+  ) {}
+
+  @Post('register')
+  @HttpCode(201)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Register a merchant administrator account' })
+  @ApiBody({ type: RegisterRequestDto })
+  @ApiCreatedResponse({ type: RegisterResponseDto })
+  @ApiBadRequestResponse({
+    description: 'VALIDATION_FAILED. Invalid registration request body.',
+    type: LoginErrorResponseDto,
+  })
+  @ApiConflictResponse({
+    description: 'EMAIL_TAKEN. The email address is already registered.',
+    type: LoginErrorResponseDto,
+  })
+  @ApiTooManyRequestsResponse({
+    description: 'RATE_LIMITED. Too many registration requests from this IP.',
+    type: LoginErrorResponseDto,
+    headers: retryAfterHeader,
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'AUTH_UNAVAILABLE. Registration is temporarily unavailable.',
+    type: LoginErrorResponseDto,
+  })
+  async register(
+    @Body() input: unknown,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<RegisterResponseDto> {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new BadRequestException({
+        code: 'VALIDATION_FAILED',
+        message: 'Invalid registration request.',
+      });
+    }
+    const body = (await registerBodyPipe.transform(input, {
+      type: 'body',
+      metatype: RegisterRequestDto,
+    })) as RegisterRequestDto;
+
+    const retryAfterSeconds = this.checkRegisterRateLimit(clientIp(request));
+    if (retryAfterSeconds !== null) {
+      response.setHeader('Retry-After', retryAfterSeconds);
+      throw new LoginRateLimitedException(retryAfterSeconds);
+    }
+
+    return this.authService.register(body, { ipHash: ipHash(request) });
+  }
+
+  private checkRegisterRateLimit(peer: string): number | null {
+    const now = performance.now();
+    const cutoff = now - REGISTER_WINDOW_MS;
+    const limit = this.config?.merchantSignupIpLimit ?? 30;
+
+    let timestamps = this.registerHits.get(peer);
+    if (timestamps) {
+      let firstValid = 0;
+      while (
+        firstValid < timestamps.length &&
+        timestamps[firstValid] <= cutoff
+      ) {
+        firstValid += 1;
+      }
+      if (firstValid > 0) {
+        timestamps = timestamps.slice(firstValid);
+      }
+    }
+
+    if (!timestamps || timestamps.length === 0) {
+      if (
+        this.registerHits.size >= REGISTER_MAX_PEERS &&
+        !this.registerHits.has(peer)
+      ) {
+        for (const [key, list] of this.registerHits) {
+          if (list.length === 0 || list[list.length - 1] <= cutoff) {
+            this.registerHits.delete(key);
+          }
+        }
+        if (this.registerHits.size >= REGISTER_MAX_PEERS) {
+          return Math.ceil(REGISTER_WINDOW_MS / 1000);
+        }
+      }
+      timestamps = [];
+    }
+
+    if (timestamps.length >= limit) {
+      this.registerHits.set(peer, timestamps);
+      return Math.max(
+        1,
+        Math.ceil((timestamps[0] + REGISTER_WINDOW_MS - now) / 1000),
+      );
+    }
+
+    timestamps.push(now);
+    this.registerHits.set(peer, timestamps);
+    return null;
+  }
 
   @Post('platform/login')
   @HttpCode(200)

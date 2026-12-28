@@ -1,4 +1,5 @@
 import { IdempotencyOperation } from '../../idempotency/idempotency-scope';
+import { MerchantRequiredException } from '../../auth/application/exceptions/auth.exceptions';
 import { ActorKind } from '../../common/domain/enums';
 import { HashPrefix, recordId } from '../../common/hash.util';
 import {
@@ -35,7 +36,10 @@ import {
 
 function resolveSellerAuth(command: CreateListingCommand): ListingSellerAuth {
   const { subject, sessionId } = command;
-  if (subject.kind === ActorKind.MERCHANT_ADMIN && subject.merchantId) {
+  if (subject.kind === ActorKind.MERCHANT_ADMIN && subject.id) {
+    if (!subject.merchantId) {
+      throw new MerchantRequiredException();
+    }
     return {
       actor: ActorKind.MERCHANT_ADMIN,
       sellerKind: ListingSellerKind.MERCHANT,

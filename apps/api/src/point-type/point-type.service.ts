@@ -80,8 +80,15 @@ export class PointTypeService {
     key: string,
     draft: CreatePointType,
   ): Promise<AcceptedPointType> {
-    if (subject.kind !== 'MERCHANT_ADMIN' || !subject.merchantId) {
+    if (subject.kind !== 'MERCHANT_ADMIN') {
       throw forbidden();
+    }
+    if (!subject.merchantId) {
+      throw requestError(
+        403,
+        'MERCHANT_REQUIRED',
+        'Merchant onboarding is required before creating point types.',
+      );
     }
 
     const merchantId = subject.merchantId;

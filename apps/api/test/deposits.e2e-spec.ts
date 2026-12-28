@@ -411,6 +411,8 @@ describe('THB deposit admission (PostgreSQL e2e)', () => {
       await db.query('UPDATE platform_admin SET disabled_at=NULL WHERE id=$1', [
         platformId,
       ]);
+      await submit(accessToken, key).expect(401);
+      accessToken = (await platformLogin().expect(200)).body.accessToken;
     }
   });
   it('rejects invalid amounts, untrusted fields and unavailable merchants', async () => {

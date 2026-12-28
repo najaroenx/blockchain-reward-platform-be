@@ -1,8 +1,10 @@
 import {
   AccountLockedException,
   AuthUnavailableException,
+  EmailTakenException,
   InvalidCredentialsException,
   LoginRateLimitedException,
+  MerchantRequiredException,
   RefreshTokenRevokedException,
   SessionCompromisedException,
 } from './exceptions/auth.exceptions';
@@ -10,6 +12,8 @@ import { AuthService, LoginContext } from './auth.service';
 import {
   AdminAccount,
   AdminAccountReaderPort,
+  EnabledAdmin,
+  RegisterAdminRecord,
 } from './ports/admin-account-reader.port';
 import {
   AuthSessionStorePort,
@@ -33,6 +37,7 @@ const ACCESS_TOKEN_TTL_SECONDS = 3_600;
 class FakeAdminAccountReader implements AdminAccountReaderPort {
   readonly accounts = new Map<string, AdminAccount>();
   readonly disabledIds = new Set<string>();
+  readonly registered: RegisterAdminRecord[] = [];
   readonly touched: string[] = [];
   async findByUsername() {
     return null;
@@ -44,12 +49,28 @@ class FakeAdminAccountReader implements AdminAccountReaderPort {
     return this.accounts.get(emailNormalized) ?? null;
   }
 
-  async findEnabledMerchantId(adminId: string): Promise<string | null> {
+  async findEnabledAdmin(adminId: string): Promise<EnabledAdmin | null> {
     if (this.disabledIds.has(adminId)) return null;
-    return (
-      [...this.accounts.values()].find((account) => account.id === adminId)
-        ?.merchantId ?? null
+    const found = [...this.accounts.values()].find(
+      (account) => account.id === adminId && account.disabledAt === null,
     );
+    if (!found) return null;
+    return { id: found.id, merchantId: found.merchantId };
+  }
+
+  async registerAdmin(input: RegisterAdminRecord): Promise<boolean> {
+    if (this.accounts.has(input.emailNormalized)) {
+      return false;
+    }
+    this.registered.push(input);
+    this.accounts.set(input.emailNormalized, {
+      id: input.id,
+      merchantId: null,
+      passwordHash: input.passwordHash,
+      disabledAt: null,
+      merchantStatus: null,
+    });
+    return true;
   }
 
   async touchLastLogin(adminId: string): Promise<void> {
@@ -369,5 +390,99 @@ describe('AuthService', () => {
     await expect(
       service.refresh(laptop.refreshToken, IP),
     ).rejects.toBeInstanceOf(RefreshTokenRevokedException);
+  });
+
+  it('registers an admin with merchantId null, hashes before DB write, and rejects duplicate normalized email', async () => {
+    const { service, accounts, hasher } = buildService();
+    const callOrder: string[] = [];
+    jest.spyOn(hasher, 'hash').mockImplementation(async (plain) => {
+      callOrder.push('hash');
+      return `hashed:${plain}`;
+    });
+    const origRegister = accounts.registerAdmin.bind(accounts);
+    jest.spyOn(accounts, 'registerAdmin').mockImplementation(async (input) => {
+      callOrder.push('db');
+      return origRegister(input);
+    });
+
+    const created = await service.register(
+      {
+        email: '  NewOwner@Shop.CO.TH  ',
+        password: PASSWORD,
+        displayName: '  เจ้าของร้านใหม่  ',
+      },
+      { ipHash: IP },
+    );
+
+    expect(callOrder).toEqual(['hash', 'db']);
+    expect(created).toEqual({
+      adminId: expect.stringMatching(/^adm_/),
+      email: 'NewOwner@Shop.CO.TH',
+      displayName: 'เจ้าของร้านใหม่',
+      merchantId: null,
+      createdAt: expect.any(String),
+    });
+    expect(accounts.registered[0]?.emailNormalized).toBe('newowner@shop.co.th');
+
+    await expect(
+      service.register(
+        {
+          email: 'newowner@shop.co.th',
+          password: PASSWORD,
+          displayName: 'ซ้ำ',
+        },
+        { ipHash: IP },
+      ),
+    ).rejects.toBeInstanceOf(EmailTakenException);
+  });
+
+  it('maps password hasher failures during register to AuthUnavailableException without touching DB', async () => {
+    const { service, accounts, hasher } = buildService();
+    jest.spyOn(hasher, 'hash').mockRejectedValue(new Error('argon2 failure'));
+
+    await expect(
+      service.register(
+        { email: 'fail@shop.co.th', password: PASSWORD, displayName: 'Owner' },
+        { ipHash: IP },
+      ),
+    ).rejects.toBeInstanceOf(AuthUnavailableException);
+    expect(accounts.registered).toHaveLength(0);
+  });
+
+  it('allows pre-merchant login and refresh with merchantId null and picks up merchantId once bound', async () => {
+    const { service, accounts } = buildService();
+    const registered = await service.register(
+      { email: 'pre@shop.co.th', password: PASSWORD, displayName: 'Pre Shop' },
+      { ipHash: IP },
+    );
+
+    const login = await service.login('pre@shop.co.th', PASSWORD, CTX);
+    expect(login.subject).toEqual({
+      kind: 'MERCHANT_ADMIN',
+      id: registered.adminId,
+      merchantId: null,
+    });
+    expect(login.merchantStatus).toBeNull();
+
+    const firstRefresh = await service.refresh(login.refreshToken, IP);
+    expect(firstRefresh.subject.merchantId).toBeNull();
+
+    accounts.accounts.set('pre@shop.co.th', {
+      id: registered.adminId,
+      merchantId: 'mch_bound_1',
+      passwordHash: `hashed:${PASSWORD}`,
+      disabledAt: null,
+      merchantStatus: 'PENDING',
+    });
+
+    const boundRefresh = await service.refresh(firstRefresh.refreshToken, IP);
+    expect(boundRefresh.subject.merchantId).toBe('mch_bound_1');
+  });
+
+  it('constructs MerchantRequiredException with default and custom messages', () => {
+    expect(new MerchantRequiredException().message).toBe(
+      'ต้องสร้างร้านค้าก่อนใช้งานคำสั่งนี้',
+    );
+    expect(new MerchantRequiredException('custom').message).toBe('custom');
   });
 });

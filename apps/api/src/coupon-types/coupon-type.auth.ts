@@ -11,7 +11,7 @@ import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { TokenVerificationErrorException } from '../auth/application/exceptions/auth.exceptions';
 import { TokenVerifierPort } from '../auth/application/ports/token-verifier.port';
-import { unauthorized } from './coupon-type.error';
+import { CouponTypeError, unauthorized } from './coupon-type.error';
 
 const claimsSchema = z.object({
   sub: z.string().min(1),
@@ -45,12 +45,19 @@ export async function configureCouponTokenVerifier(
         const { subject, sessionId } = await authVerifier.verify(token);
         if (
           subject.kind !== 'MERCHANT_ADMIN' ||
+          typeof subject.id !== 'string' ||
           !subject.id ||
-          typeof subject.merchantId !== 'string' ||
-          !subject.merchantId ||
+          typeof sessionId !== 'string' ||
           !sessionId
         ) {
           throw unauthorized();
+        }
+        if (typeof subject.merchantId !== 'string' || !subject.merchantId) {
+          throw new CouponTypeError(
+            403,
+            'MERCHANT_REQUIRED',
+            'Merchant onboarding is required before managing coupon types.',
+          );
         }
         return {
           adminId: subject.id,

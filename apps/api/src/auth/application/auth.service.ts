@@ -7,6 +7,7 @@ import { RefreshResult } from './dto/refresh-result.dto';
 import { SessionSummary } from './dto/session-summary.dto';
 import {
   AuthUnavailableException,
+  EmailTakenException,
   InvalidCredentialsException,
   RefreshTokenExpiredException,
   RefreshTokenInvalidException,
@@ -55,6 +56,51 @@ export class AuthService {
     private readonly signer: TokenSignerPort,
     private readonly accessTokenTtlSeconds: number,
   ) {}
+
+  async register(
+    input: { email: string; password: string; displayName: string },
+    ctx: { ipHash: Buffer },
+  ): Promise<{
+    adminId: string;
+    email: string;
+    displayName: string;
+    merchantId: null;
+    createdAt: string;
+  }> {
+    const email = input.email.normalize('NFC').trim();
+    const emailNormalized = normalizeEmail(input.email);
+    const displayName = input.displayName.normalize('NFC').trim();
+
+    let passwordHash: string;
+    try {
+      passwordHash = await this.hasher.hash(input.password);
+    } catch (cause) {
+      throw new AuthUnavailableException(cause);
+    }
+
+    const adminId = recordId(HashPrefix.ADMIN);
+    const createdAt = new Date();
+    const created = await this.accounts.registerAdmin({
+      id: adminId,
+      email,
+      emailNormalized,
+      passwordHash,
+      displayName,
+      createdAt,
+      ipHash: ctx.ipHash,
+    });
+    if (!created) {
+      throw new EmailTakenException();
+    }
+
+    return {
+      adminId,
+      email,
+      displayName,
+      merchantId: null,
+      createdAt: createdAt.toISOString(),
+    };
+  }
 
   async login(
     email: string,
@@ -200,8 +246,8 @@ export class AuthService {
     // access tokens for up to REFRESH_TTL_SECONDS. Revoke every session of the account, not
     // only this family, so its other devices stop too. Same commit requirement as the reuse
     // branch above.
-    const merchantId = await this.accounts.findEnabledMerchantId(adminId);
-    if (merchantId === null) {
+    const enabledAdmin = await this.accounts.findEnabledAdmin(adminId);
+    if (enabledAdmin === null) {
       await this.sessions.revokeAllForAdmin(adminId, 'ADMIN_REVOKED');
       throw new RefreshTokenRevokedException();
     }
@@ -220,7 +266,7 @@ export class AuthService {
     const subject: Subject = {
       kind: ActorKind.MERCHANT_ADMIN,
       id: adminId,
-      merchantId,
+      merchantId: enabledAdmin.merchantId,
     };
     const accessToken = await this.signer.sign(
       subject,

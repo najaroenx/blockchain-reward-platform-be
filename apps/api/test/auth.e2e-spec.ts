@@ -6,6 +6,15 @@ import * as request from 'supertest';
 import { DataSource } from 'typeorm';
 import { MerchantAdminEntity } from '@app/database';
 import { Argon2PasswordHasher } from '../src/auth/infrastructure/hashing/argon2-password-hasher';
+import { AdminSessionAuthorizer } from '../src/auth/infrastructure/admin-session-authorizer';
+import {
+  InvalidAdminSessionException,
+  MerchantRequiredException,
+} from '../src/auth/application/exceptions/auth.exceptions';
+import {
+  TOKEN_VERIFIER,
+  TokenVerifierPort,
+} from '../src/auth/application/ports/token-verifier.port';
 import { AppModule } from './../src/app.module';
 import { formatThaiDate } from '../src/coupon-types/coupon-type.dto';
 
@@ -56,6 +65,10 @@ describe('Auth (e2e)', () => {
   const unknownEmail = `unknown-${randomUUID()}@shop.co.th`;
   const lockedEmail = `locked-${randomUUID()}@shop.co.th`;
   const limitedEmail = `limited-${randomUUID()}@shop.co.th`;
+  const extraEmails: string[] = [];
+  const extraAdminIds: string[] = [];
+  const extraMerchantIds: string[] = [];
+  const extraScopes: string[] = [];
 
   beforeAll(async () => {
     app = await createAuthApp();
@@ -83,9 +96,31 @@ describe('Auth (e2e)', () => {
   });
 
   afterAll(async () => {
-    const identifiers = [email, unknownEmail, lockedEmail, limitedEmail].map(
-      identifierHash,
-    );
+    const allAdminIds = [adminId, ...extraAdminIds];
+    const allMerchantIds = [merchantId, ...extraMerchantIds];
+    const identifiers = [
+      email,
+      unknownEmail,
+      lockedEmail,
+      limitedEmail,
+      ...extraEmails,
+    ].map(identifierHash);
+    if (extraScopes.length > 0) {
+      await dataSource.query(
+        'DELETE FROM idempotency_key WHERE scope = ANY($1::text[])',
+        [extraScopes],
+      );
+      await dataSource.query(
+        'DELETE FROM operation WHERE actor_scope = ANY($1::text[])',
+        [extraScopes],
+      );
+    }
+    if (extraMerchantIds.length > 0) {
+      await dataSource.query(
+        "DELETE FROM wallet WHERE owner_kind = 'MERCHANT' AND owner_id = ANY($1::text[])",
+        [extraMerchantIds],
+      );
+    }
     await dataSource.query(
       'DELETE FROM login_lockout WHERE identifier_hash = ANY($1)',
       [identifiers],
@@ -94,21 +129,25 @@ describe('Auth (e2e)', () => {
       'DELETE FROM login_attempt WHERE identifier_hash = ANY($1)',
       [identifiers],
     );
-    await dataSource.query('DELETE FROM auth_event WHERE subject_id = $1', [
-      adminId,
-    ]);
     await dataSource.query(
-      'DELETE FROM auth_session WHERE merchant_admin_id = $1 AND parent_id IS NOT NULL',
-      [adminId],
+      'DELETE FROM auth_event WHERE subject_id = ANY($1::text[])',
+      [allAdminIds],
     );
     await dataSource.query(
-      'DELETE FROM auth_session WHERE merchant_admin_id = $1',
-      [adminId],
+      'DELETE FROM auth_session WHERE merchant_admin_id = ANY($1::text[]) AND parent_id IS NOT NULL',
+      [allAdminIds],
     );
-    await dataSource.query('DELETE FROM merchant_admin WHERE id = $1', [
-      adminId,
+    await dataSource.query(
+      'DELETE FROM auth_session WHERE merchant_admin_id = ANY($1::text[])',
+      [allAdminIds],
+    );
+    await dataSource.query(
+      'DELETE FROM merchant_admin WHERE id = ANY($1::text[])',
+      [allAdminIds],
+    );
+    await dataSource.query('DELETE FROM merchant WHERE id = ANY($1::text[])', [
+      allMerchantIds,
     ]);
-    await dataSource.query('DELETE FROM merchant WHERE id = $1', [merchantId]);
     await app.close();
   });
 
@@ -420,4 +459,374 @@ describe('Auth (e2e)', () => {
       await proxyApp.close();
     }
   });
+
+  it('documents register endpoint schemas and status codes in OpenAPI', () => {
+    const document = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder().build(),
+    );
+    const registerOp = document.paths['/api/v1/auth/register']?.post;
+    expect(registerOp).toBeDefined();
+    expect(registerOp?.responses?.['201']).toBeDefined();
+    expect(registerOp?.responses?.['400']).toBeDefined();
+    expect(registerOp?.responses?.['409']).toBeDefined();
+    expect(registerOp?.responses?.['429']).toMatchObject({
+      headers: { 'Retry-After': { schema: { type: 'integer' } } },
+    });
+    expect(document.components?.schemas?.RegisterRequestDto).toMatchObject({
+      properties: {
+        email: { type: 'string' },
+        password: { type: 'string', writeOnly: true },
+        displayName: { type: 'string' },
+      },
+    });
+    expect(document.components?.schemas?.RegisterResponseDto).toBeDefined();
+  });
+
+  it('validates register input, prevents duplicate normalized email, enforces per-IP rate limits, and completes register -> login -> 403 MERCHANT_REQUIRED -> shop bind -> refresh flow', async () => {
+    const featureApp = await createAuthApp({
+      POINT_TYPE_ADMISSION_ENABLED: 'true',
+      LOGIN_IP_LIMIT: '200',
+      MERCHANT_SIGNUP_IP_LIMIT: '100',
+      TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
+    });
+    await featureApp.init();
+    try {
+      for (const invalidBody of [
+        { email: 'not-an-email', password: PASSWORD, displayName: 'Owner' },
+        { email: 'ok@shop.co.th', password: 'short', displayName: 'Owner' },
+        { email: 'ok@shop.co.th', password: PASSWORD, displayName: '   ' },
+        {
+          email: 'ok@shop.co.th',
+          password: PASSWORD,
+          displayName: 'Owner',
+          role: 'PLATFORM_ADMIN',
+        },
+      ]) {
+        const bad = await request(featureApp.getHttpServer())
+          .post('/api/v1/auth/register')
+          .set('X-Forwarded-For', '198.51.100.10')
+          .send(invalidBody)
+          .expect(400);
+        expect(bad.body.error.code).toBe('VALIDATION_FAILED');
+      }
+
+      const rawEmail = `  Reg-${randomUUID()}@Shop.CO.TH  `;
+      const normalized = rawEmail.trim().toLowerCase();
+      extraEmails.push(normalized);
+
+      const registered = await request(featureApp.getHttpServer())
+        .post('/api/v1/auth/register')
+        .set('X-Forwarded-For', '198.51.100.11')
+        .send({
+          email: rawEmail,
+          password: PASSWORD,
+          displayName: '  เจ้าของร้านใหม่  ',
+        })
+        .expect(201);
+
+      expect(registered.headers['cache-control']).toBe('no-store');
+      expect(registered.headers['set-cookie']).toBeUndefined();
+      expect(registered.body).toEqual({
+        adminId: expect.stringMatching(/^adm_/),
+        email: rawEmail.trim(),
+        displayName: 'เจ้าของร้านใหม่',
+        merchantId: null,
+        createdAt: expect.any(String),
+      });
+      extraAdminIds.push(registered.body.adminId);
+
+      const [eventRow] = await dataSource.query(
+        `SELECT kind, subject_kind FROM auth_event WHERE subject_id = $1 AND kind = 'REGISTER'`,
+        [registered.body.adminId],
+      );
+      expect(eventRow).toEqual({
+        kind: 'REGISTER',
+        subject_kind: 'MERCHANT_ADMIN',
+      });
+
+      const duplicate = await request(featureApp.getHttpServer())
+        .post('/api/v1/auth/register')
+        .set('X-Forwarded-For', '198.51.100.11')
+        .send({
+          email: normalized,
+          password: PASSWORD,
+          displayName: 'อีกคน',
+        })
+        .expect(409);
+      expect(duplicate.body.error.code).toBe('EMAIL_TAKEN');
+
+      const login = await request(featureApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '198.51.100.11')
+        .send({ email: normalized, password: PASSWORD })
+        .expect(200);
+      expect(login.body.subject).toEqual({
+        kind: 'MERCHANT_ADMIN',
+        id: registered.body.adminId,
+        merchantId: null,
+        merchantStatus: null,
+      });
+      const preShopBearer = `Bearer ${login.body.accessToken}`;
+      const firstRefreshToken = extractRefreshCookie(
+        login.headers['set-cookie'] as unknown as string[],
+      );
+
+      const couponBlocked = await request(featureApp.getHttpServer())
+        .post('/v1/coupon-types')
+        .set('Authorization', preShopBearer)
+        .set('Idempotency-Key', randomUUID())
+        .send({
+          name: 'Blocked coupon',
+          faceValue: '100',
+          totalSupply: 1,
+          startsAt: formatThaiDate(new Date(Date.now() + 60_000)),
+          expiresAt: formatThaiDate(new Date(Date.now() + 120_000)),
+        })
+        .expect(403);
+      expect(couponBlocked.body.error.code).toBe('MERCHANT_REQUIRED');
+
+      const pointBlocked = await request(featureApp.getHttpServer())
+        .post('/api/v1/point-types')
+        .set('Authorization', preShopBearer)
+        .set('Idempotency-Key', randomUUID())
+        .send({ name: 'Blocked Points', symbol: 'BLK', decimals: 18 })
+        .expect(403);
+      expect(pointBlocked.body.error.code).toBe('MERCHANT_REQUIRED');
+
+      const listingBlocked = await request(featureApp.getHttpServer())
+        .post('/api/v1/listings')
+        .set('Authorization', preShopBearer)
+        .set('Idempotency-Key', randomUUID())
+        .send({
+          couponTypeId: 'ct_missing',
+          unitPrice: '1000000000000000000',
+          quantity: 1,
+        })
+        .expect(403);
+      expect(listingBlocked.body.error.code).toBe('MERCHANT_REQUIRED');
+
+      const authorizer = featureApp.get(AdminSessionAuthorizer);
+      const verifier = featureApp.get<TokenVerifierPort>(TOKEN_VERIFIER);
+      const verifiedPre = await verifier.verify(login.body.accessToken);
+      await expect(
+        authorizer.merchantScope(dataSource.manager, verifiedPre),
+      ).rejects.toBeInstanceOf(MerchantRequiredException);
+      await expect(
+        authorizer.merchantScope(dataSource.manager, {
+          ...verifiedPre,
+          sessionId: 'ses_missing',
+        }),
+      ).rejects.toBeInstanceOf(InvalidAdminSessionException);
+
+      const bindKey = randomUUID();
+      const scope = `merchant_admin:${registered.body.adminId}`;
+      extraScopes.push(scope);
+
+      const bound = await request(featureApp.getHttpServer())
+        .post('/api/v1/merchants')
+        .set('Authorization', preShopBearer)
+        .set('Idempotency-Key', bindKey)
+        .send({ name: 'ร้านใหม่หลังสมัคร' })
+        .expect(201);
+      expect(bound.body).toMatchObject({
+        name: 'ร้านใหม่หลังสมัคร',
+        status: 'PENDING',
+        admin: {
+          adminId: registered.body.adminId,
+          email: rawEmail.trim(),
+        },
+        provisioning: { status: 'PENDING' },
+      });
+      extraMerchantIds.push(bound.body.merchantId);
+      extraScopes.push(`merchant:${bound.body.merchantId}`);
+
+      const replayBound = await request(featureApp.getHttpServer())
+        .post('/api/v1/merchants')
+        .set('Authorization', preShopBearer)
+        .set('Idempotency-Key', bindKey)
+        .send({ name: 'ร้านใหม่หลังสมัคร' })
+        .expect(201);
+      expect(replayBound.body).toEqual(bound.body);
+
+      const secondShop = await request(featureApp.getHttpServer())
+        .post('/api/v1/merchants')
+        .set('Authorization', preShopBearer)
+        .set('Idempotency-Key', randomUUID())
+        .send({ name: 'ร้านที่สอง' })
+        .expect(409);
+      expect(secondShop.body.error.code).toBe('MERCHANT_ALREADY_EXISTS');
+
+      const refreshed = await request(featureApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${firstRefreshToken}`);
+      expect([200, 201]).toContain(refreshed.status);
+      const postShopBearer = `Bearer ${refreshed.body.accessToken}`;
+
+      const couponAllowed = await request(featureApp.getHttpServer())
+        .get('/v1/coupon-types')
+        .set('Authorization', postShopBearer)
+        .expect(200);
+      expect(couponAllowed.body).toEqual({ couponTypes: [] });
+
+      const verifiedPost = await verifier.verify(refreshed.body.accessToken);
+      await expect(
+        authorizer.merchantScope(dataSource.manager, verifiedPost),
+      ).resolves.toEqual({
+        allMerchants: false,
+        merchantId: bound.body.merchantId,
+      });
+      await expect(
+        authorizer.merchantScope(dataSource.manager, {
+          ...verifiedPost,
+          subject: { ...verifiedPost.subject, merchantId: 'mch_wrong' },
+        }),
+      ).rejects.toBeInstanceOf(InvalidAdminSessionException);
+    } finally {
+      await featureApp.close();
+    }
+
+    const rateApp = await createAuthApp({
+      MERCHANT_SIGNUP_IP_LIMIT: '2',
+      TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
+    });
+    await rateApp.init();
+    try {
+      for (let i = 0; i < 2; i += 1) {
+        const regEmail = `rate-${randomUUID()}@shop.co.th`;
+        extraEmails.push(regEmail);
+        const ok = await request(rateApp.getHttpServer())
+          .post('/api/v1/auth/register')
+          .set('X-Forwarded-For', '198.51.100.50')
+          .send({
+            email: regEmail,
+            password: PASSWORD,
+            displayName: 'Rate Test',
+          })
+          .expect(201);
+        extraAdminIds.push(ok.body.adminId);
+      }
+      const blocked = await request(rateApp.getHttpServer())
+        .post('/api/v1/auth/register')
+        .set('X-Forwarded-For', '198.51.100.50')
+        .send({
+          email: `rate-${randomUUID()}@shop.co.th`,
+          password: PASSWORD,
+          displayName: 'Rate Blocked',
+        })
+        .expect(429);
+      expect(blocked.body.error.code).toBe('RATE_LIMITED');
+      expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+
+      const otherIpEmail = `rate-${randomUUID()}@shop.co.th`;
+      extraEmails.push(otherIpEmail);
+      const otherIp = await request(rateApp.getHttpServer())
+        .post('/api/v1/auth/register')
+        .set('X-Forwarded-For', '198.51.100.51')
+        .send({
+          email: otherIpEmail,
+          password: PASSWORD,
+          displayName: 'Other IP',
+        })
+        .expect(201);
+      extraAdminIds.push(otherIp.body.adminId);
+    } finally {
+      await rateApp.close();
+    }
+  }, 30_000);
+
+  it('BE-0307b: 15 concurrent failed logins yield 5 401s and 10 423s, lockout expires after 15 minutes, and valid login resets the failure counter', async () => {
+    const lockoutApp = await createAuthApp({
+      LOGIN_IP_LIMIT: '200',
+      TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
+    });
+    await lockoutApp.init();
+    try {
+      const burstEmail = `burst-${randomUUID()}@shop.co.th`;
+      extraEmails.push(burstEmail);
+      const reg = await request(lockoutApp.getHttpServer())
+        .post('/api/v1/auth/register')
+        .set('X-Forwarded-For', '203.0.113.10')
+        .send({
+          email: burstEmail,
+          password: PASSWORD,
+          displayName: 'Lockout Target',
+        })
+        .expect(201);
+      extraAdminIds.push(reg.body.adminId);
+
+      const burstResponses = await Promise.all(
+        Array.from({ length: 15 }, (_, idx) =>
+          request(lockoutApp.getHttpServer())
+            .post('/api/v1/auth/login')
+            .set('X-Forwarded-For', `203.0.113.${20 + idx}`)
+            .send({ email: burstEmail, password: 'wrong-password-123' }),
+        ),
+      );
+
+      const count401 = burstResponses.filter((r) => r.status === 401).length;
+      const count423 = burstResponses.filter((r) => r.status === 423).length;
+      expect(count401).toBe(5);
+      expect(count423).toBe(10);
+      for (const r of burstResponses.filter((res) => res.status === 423)) {
+        expect(r.body.error.code).toBe('ACCOUNT_LOCKED');
+        expect(Number(r.headers['retry-after'])).toBeGreaterThan(0);
+      }
+
+      await request(lockoutApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '203.0.113.99')
+        .send({ email: burstEmail, password: PASSWORD })
+        .expect(423);
+
+      const burstHash = identifierHash(burstEmail);
+      await dataSource.query(
+        `UPDATE login_lockout
+            SET locked_until = now() - interval '1 second'
+          WHERE identifier_hash = $1`,
+        [burstHash],
+      );
+      await dataSource.query(
+        `UPDATE login_attempt
+            SET created_at = created_at - interval '15 minutes 1 second'
+          WHERE identifier_hash = $1`,
+        [burstHash],
+      );
+
+      const unlocked = await request(lockoutApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '203.0.113.99')
+        .send({ email: burstEmail, password: PASSWORD })
+        .expect(200);
+      expect(unlocked.body.subject.id).toBe(reg.body.adminId);
+
+      const [remainingLock] = await dataSource.query(
+        'SELECT identifier_hash FROM login_lockout WHERE identifier_hash = $1',
+        [burstHash],
+      );
+      expect(remainingLock).toBeUndefined();
+
+      for (let i = 0; i < 4; i += 1) {
+        await request(lockoutApp.getHttpServer())
+          .post('/api/v1/auth/login')
+          .set('X-Forwarded-For', '203.0.113.99')
+          .send({ email: burstEmail, password: 'wrong-password-123' })
+          .expect(401);
+      }
+      await request(lockoutApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '203.0.113.99')
+        .send({ email: burstEmail, password: PASSWORD })
+        .expect(200);
+      for (let i = 0; i < 4; i += 1) {
+        await request(lockoutApp.getHttpServer())
+          .post('/api/v1/auth/login')
+          .set('X-Forwarded-For', '203.0.113.99')
+          .send({ email: burstEmail, password: 'wrong-password-123' })
+          .expect(401);
+      }
+    } finally {
+      await lockoutApp.close();
+    }
+  }, 30_000);
 });
