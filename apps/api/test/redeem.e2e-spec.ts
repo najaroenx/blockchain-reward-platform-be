@@ -526,7 +526,7 @@ describe('Redeem admission (PostgreSQL e2e)', () => {
     const refresh = await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
       .set('Cookie', cookie)
-      .expect(201);
+      .expect(200);
     await submit(refresh.body.accessToken, key).expect(202, accepted);
     await submit(login.body.accessToken, key).expect(403);
   });

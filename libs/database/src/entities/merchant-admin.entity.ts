@@ -5,9 +5,8 @@ export class MerchantAdminEntity {
   @PrimaryColumn({ type: 'text' })
   id: string;
 
-  /** Plain FK column, no relation — `merchant` has no @Entity yet (unclaimed table). */
-  @Column({ name: 'merchant_id', type: 'text' })
-  merchantId: string;
+  @Column({ name: 'merchant_id', type: 'text', nullable: true })
+  merchantId: string | null;
 
   @Column({ type: 'text' })
   email: string;

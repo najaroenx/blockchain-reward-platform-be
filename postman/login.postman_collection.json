@@ -1,21 +1,135 @@
 {
   "info": {
-    "name": "BE-0306 Merchant login",
-    "description": "Run against a test API with a seeded merchant admin. Set loginEmail and loginPassword to the test account's credentials.",
+    "name": "FEAT-03 Merchant admin authentication",
+    "description": "Run the whole collection in order against a test API. It registers a new merchant admin and uses that account. To use an existing test account instead, set loginEmail and loginPassword. The run revokes every session for the account it uses.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://127.0.0.1:3000" },
-    { "key": "loginEmail", "value": "" },
-    { "key": "loginPassword", "value": "" },
-    { "key": "accessTokenTtlSeconds", "value": "86400" }
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000"
+    },
+    {
+      "key": "loginEmail",
+      "value": ""
+    },
+    {
+      "key": "loginPassword",
+      "value": ""
+    },
+    {
+      "key": "accessTokenTtlSeconds",
+      "value": "86400"
+    },
+    {
+      "key": "registeredEmail",
+      "value": ""
+    },
+    {
+      "key": "registeredPassword",
+      "value": ""
+    },
+    {
+      "key": "sessionAccessToken",
+      "value": ""
+    },
+    {
+      "key": "usedRefreshToken",
+      "value": ""
+    },
+    {
+      "key": "currentRefreshToken",
+      "value": ""
+    }
   ],
   "item": [
+    {
+      "name": "Register succeeds",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/register",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{registeredEmail}}\",\n  \"password\": \"{{registeredPassword}}\",\n  \"displayName\": \"Postman Owner\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('registeredEmail', `postman-${pm.variables.replaceIn('{{$guid}}')}@example.com`);",
+              "pm.collectionVariables.set('registeredPassword', `postman-${pm.variables.replaceIn('{{$guid}}')}`);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Creates an account without a shop or a token', () => {",
+              "  pm.response.to.have.status(201);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.adminId).to.match(/^adm_/);",
+              "  pm.expect(body.email).to.equal(pm.variables.get('registeredEmail'));",
+              "  pm.expect(body.merchantId).to.equal(null);",
+              "  pm.expect(body).not.to.have.property('accessToken');",
+              "  pm.expect(pm.response.headers.has('Set-Cookie')).to.equal(false);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Register rejects a taken email",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/register",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{registeredEmail}}\",\n  \"password\": \"{{registeredPassword}}\",\n  \"displayName\": \"Postman Owner\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns EMAIL_TAKEN', () => {",
+              "  pm.response.to.have.status(409);",
+              "  pm.expect(pm.response.json().error.code).to.equal('EMAIL_TAKEN');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
     {
       "name": "Login succeeds",
       "request": {
         "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
         "url": "{{baseUrl}}/api/v1/auth/login",
         "body": {
           "mode": "raw",
@@ -28,8 +142,8 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.variables.set('loginEmailJson', JSON.stringify(pm.variables.get('loginEmail')));",
-              "pm.variables.set('loginPasswordJson', JSON.stringify(pm.variables.get('loginPassword')));"
+              "pm.variables.set('loginEmailJson', JSON.stringify(pm.variables.get('loginEmail') || pm.variables.get('registeredEmail')));",
+              "pm.variables.set('loginPasswordJson', JSON.stringify(pm.variables.get('loginPassword') || pm.variables.get('registeredPassword')));"
             ]
           }
         },
@@ -49,9 +163,11 @@
               "});",
               "pm.test('Sends the refresh token as a secure cookie', () => {",
               "  const cookie = pm.response.headers.get('Set-Cookie');",
-              "  ['refresh_token=', 'HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/api/v1/auth'].forEach(flag => pm.expect(cookie).to.include(flag));",
+              "  ['refresh_token=', 'HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/api/v1/auth', 'Max-Age=2592000'].forEach(flag => pm.expect(cookie).to.include(flag));",
               "  pm.expect(pm.response.headers.get('Cache-Control')).to.equal('no-store');",
-              "});"
+              "});",
+              "pm.collectionVariables.set('sessionAccessToken', pm.response.json().accessToken);",
+              "pm.collectionVariables.set('usedRefreshToken', pm.response.headers.get('Set-Cookie').match(/refresh_token=([^;]+)/)[1]);"
             ]
           }
         }
@@ -61,7 +177,12 @@
       "name": "Login rejects an unknown email",
       "request": {
         "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
         "url": "{{baseUrl}}/api/v1/auth/login",
         "body": {
           "mode": "raw",
@@ -88,9 +209,17 @@
       "name": "Login requires both credentials",
       "request": {
         "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
         "url": "{{baseUrl}}/api/v1/auth/login",
-        "body": { "mode": "raw", "raw": "{}" }
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
       },
       "event": [
         {
@@ -102,6 +231,348 @@
               "  pm.response.to.have.status(400);",
               "  pm.expect(pm.response.json().error.requestId).to.be.a('string').and.not.empty;",
               "  pm.expect(pm.response.headers.has('Set-Cookie')).to.equal(false);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "JWKS publishes the signing key",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/.well-known/jwks.json"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Publishes the public key that signed the access token', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.headers.get('Cache-Control')).to.equal('public, max-age=60');",
+              "  const encoded = pm.variables.get('sessionAccessToken').split('.')[0].replace(/-/g, '+').replace(/_/g, '/');",
+              "  const header = JSON.parse(atob(encoded));",
+              "  const key = pm.response.json().keys.find(({ kid }) => kid === header.kid);",
+              "  pm.expect(key).to.include({ kty: 'EC', crv: 'P-256', alg: 'ES256', use: 'sig' });",
+              "  pm.expect(key).not.to.have.property('d');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sessions lists the current session",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{sessionAccessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/sessions"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Marks exactly one session as current', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().sessions.filter(({ current }) => current)).to.have.lengthOf(1);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Refresh rotates the token",
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "refresh_token={{usedRefreshToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/refresh"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns a new access token and a 30-day cookie', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().accessToken).to.be.a('string').and.not.empty;",
+              "  const cookie = pm.response.headers.get('Set-Cookie');",
+              "  ['refresh_token=', 'HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/api/v1/auth', 'Max-Age=2592000'].forEach(flag => pm.expect(cookie).to.include(flag));",
+              "  pm.expect(cookie).not.to.include(pm.variables.get('usedRefreshToken'));",
+              "});",
+              "pm.collectionVariables.set('sessionAccessToken', pm.response.json().accessToken);",
+              "pm.collectionVariables.set('currentRefreshToken', pm.response.headers.get('Set-Cookie').match(/refresh_token=([^;]+)/)[1]);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Refresh rejects a reused token",
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "refresh_token={{usedRefreshToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/refresh"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns SESSION_COMPROMISED', () => {",
+              "  pm.response.to.have.status(401);",
+              "  pm.expect(pm.response.json().error.code).to.equal('SESSION_COMPROMISED');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reuse revokes the rotated token too",
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "refresh_token={{currentRefreshToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/refresh"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns REFRESH_TOKEN_REVOKED', () => {",
+              "  pm.response.to.have.status(401);",
+              "  pm.expect(pm.response.json().error.code).to.equal('REFRESH_TOKEN_REVOKED');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Login again before logout",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": {{loginEmailJson}},\n  \"password\": {{loginPasswordJson}}\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set('loginEmailJson', JSON.stringify(pm.variables.get('loginEmail') || pm.variables.get('registeredEmail')));",
+              "pm.variables.set('loginPasswordJson', JSON.stringify(pm.variables.get('loginPassword') || pm.variables.get('registeredPassword')));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Starts a new session', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('sessionAccessToken', pm.response.json().accessToken);",
+              "pm.collectionVariables.set('currentRefreshToken', pm.response.headers.get('Set-Cookie').match(/refresh_token=([^;]+)/)[1]);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Logout ends the session",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{sessionAccessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/logout"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 204 and clears the refresh cookie', () => {",
+              "  pm.response.to.have.status(204);",
+              "  const cookie = pm.response.headers.get('Set-Cookie');",
+              "  ['refresh_token=;', 'Path=/api/v1/auth', 'Expires=Thu, 01 Jan 1970'].forEach(part => pm.expect(cookie).to.include(part));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Login again before revoking all sessions",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": {{loginEmailJson}},\n  \"password\": {{loginPasswordJson}}\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set('loginEmailJson', JSON.stringify(pm.variables.get('loginEmail') || pm.variables.get('registeredEmail')));",
+              "pm.variables.set('loginPasswordJson', JSON.stringify(pm.variables.get('loginPassword') || pm.variables.get('registeredPassword')));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Starts a new session', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('sessionAccessToken', pm.response.json().accessToken);",
+              "pm.collectionVariables.set('currentRefreshToken', pm.response.headers.get('Set-Cookie').match(/refresh_token=([^;]+)/)[1]);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Revoke all sessions",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{sessionAccessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/sessions"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 204 and clears the refresh cookie', () => {",
+              "  pm.response.to.have.status(204);",
+              "  const cookie = pm.response.headers.get('Set-Cookie');",
+              "  ['refresh_token=;', 'Path=/api/v1/auth', 'Expires=Thu, 01 Jan 1970'].forEach(part => pm.expect(cookie).to.include(part));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sessions rejects a revoked access token",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{sessionAccessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/sessions"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns UNAUTHENTICATED', () => {",
+              "  pm.response.to.have.status(401);",
+              "  pm.expect(pm.response.json().error.code).to.equal('UNAUTHENTICATED');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Refresh rejects a revoked token",
+      "protocolProfileBehavior": {
+        "disableCookies": true
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "refresh_token={{currentRefreshToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/refresh"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns REFRESH_TOKEN_REVOKED', () => {",
+              "  pm.response.to.have.status(401);",
+              "  pm.expect(pm.response.json().error.code).to.equal('REFRESH_TOKEN_REVOKED');",
               "});"
             ]
           }

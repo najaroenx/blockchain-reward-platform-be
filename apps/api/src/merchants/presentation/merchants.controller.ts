@@ -6,6 +6,8 @@ import {
   Headers,
   HttpCode,
   HttpException,
+  Inject,
+  Optional,
   Param,
   Post,
   Req,
@@ -20,31 +22,56 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Request, Response } from 'express';
+import {
+  InvalidAdminSessionException,
+  RoleForbiddenException,
+  TokenVerificationErrorException,
+} from '../../auth/application/exceptions/auth.exceptions';
+import {
+  TOKEN_VERIFIER,
+  TokenVerifierPort,
+  VerifiedToken,
+} from '../../auth/application/ports/token-verifier.port';
+import { ActorKind } from '../../common/domain/enums';
 import { GetMerchantUseCase } from '../application/get-merchant.use-case';
 import { OnboardMerchantUseCase } from '../application/onboard-merchant.use-case';
-import { CreateMerchantRequestDto } from './dto/create-merchant-request.dto';
+import {
+  BindMerchantRequestDto,
+  CreateMerchantRequestDto,
+} from './dto/create-merchant-request.dto';
 import { CreateMerchantResponseDto } from './dto/create-merchant-response.dto';
 import { MerchantResponseDto } from './dto/merchant-response.dto';
 import { MerchantSignupRateLimit } from './merchant-signup-rate-limit';
+
+const invalidSignupFactory = () =>
+  new BadRequestException({
+    code: 'VALIDATION_FAILED',
+    message: 'Invalid merchant registration.',
+  });
 
 const signupBodyPipe = new ValidationPipe({
   expectedType: CreateMerchantRequestDto,
   transform: true,
   whitelist: true,
   forbidNonWhitelisted: true,
-  exceptionFactory: () =>
-    new BadRequestException({
-      code: 'VALIDATION_FAILED',
-      message: 'Invalid merchant registration.',
-    }),
+  exceptionFactory: invalidSignupFactory,
 });
 
-/**
- * FEAT-01 Merchant Onboarding — "ADMIT" step only (sequence steps 1–21 in
- * merchants/IMPLEMENTATION_PLAN.md Phase 1). The async PROVISION worker
- * steps (whitelistMerchant/setApprovalForAll on-chain, Phase 2) are not
- * built — `provisioning.status` stays PENDING until that lands.
- */
+const bindBodyPipe = new ValidationPipe({
+  expectedType: BindMerchantRequestDto,
+  transform: true,
+  whitelist: true,
+  forbidNonWhitelisted: true,
+  exceptionFactory: invalidSignupFactory,
+});
+
+function requirePlainObject(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw invalidSignupFactory();
+  }
+  return input as Record<string, unknown>;
+}
+
 @ApiTags('Merchants')
 @Controller('api/v1/merchants')
 export class MerchantsController {
@@ -52,6 +79,9 @@ export class MerchantsController {
     private readonly onboardMerchant: OnboardMerchantUseCase,
     private readonly getMerchant: GetMerchantUseCase,
     private readonly signupRateLimit: MerchantSignupRateLimit,
+    @Optional()
+    @Inject(TOKEN_VERIFIER)
+    private readonly tokenVerifier?: TokenVerifierPort,
   ) {}
 
   @Post()
@@ -69,7 +99,12 @@ export class MerchantsController {
     status: 400,
     description: 'Invalid signup or idempotency key.',
   })
-  @ApiResponse({ status: 409, description: 'Email or idempotency conflict.' })
+  @ApiResponse({ status: 401, description: 'Invalid or expired bearer token.' })
+  @ApiResponse({ status: 403, description: 'Role not allowed.' })
+  @ApiResponse({
+    status: 409,
+    description: 'Email, merchant, or idempotency conflict.',
+  })
   @ApiResponse({
     status: 429,
     description: 'Signup rate limit reached.',
@@ -80,25 +115,23 @@ export class MerchantsController {
     description: 'Signup or wallet reservation is unavailable.',
   })
   async createMerchant(
-    @Body(signupBodyPipe) input: unknown,
+    @Body() input: unknown,
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<Record<string, unknown>> {
-    const delay = this.signupRateLimit.retryAfter(request.ip ?? 'unknown');
-    if (delay !== null) {
-      response.setHeader('Retry-After', delay);
-      throw new HttpException(
-        { code: 'RATE_LIMITED', message: 'Too many registration requests.' },
-        429,
-      );
-    }
-    const body = input as CreateMerchantRequestDto;
-    const outcome = await this.onboardMerchant.execute({
-      idempotencyKey,
-      name: body.name,
-      admin: body.admin,
-    });
+    const authHeader = request.headers.authorization;
+    const outcome =
+      authHeader !== undefined
+        ? await this.createForAuthenticatedAdmin(
+            authHeader,
+            input,
+            idempotencyKey,
+            request,
+            response,
+          )
+        : await this.createAnonymous(input, idempotencyKey, request, response);
+
     response.status(outcome.httpStatus);
     if (typeof outcome.body.merchantId === 'string') {
       response.setHeader(
@@ -108,6 +141,76 @@ export class MerchantsController {
     }
     response.setHeader('Cache-Control', 'no-store');
     return outcome.body;
+  }
+
+  private async createForAuthenticatedAdmin(
+    authHeader: string,
+    input: unknown,
+    idempotencyKey: string | undefined,
+    request: Request,
+    response: Response,
+  ) {
+    const match = /^Bearer\s+([^\s]+)$/i.exec(authHeader.trim());
+    if (!match || !this.tokenVerifier) {
+      throw new InvalidAdminSessionException();
+    }
+    let verified: VerifiedToken;
+    try {
+      verified = await this.tokenVerifier.verify(match[1]);
+    } catch (error) {
+      if (error instanceof TokenVerificationErrorException) {
+        throw new InvalidAdminSessionException();
+      }
+      throw error;
+    }
+    if (verified.subject.kind !== ActorKind.MERCHANT_ADMIN) {
+      throw new RoleForbiddenException();
+    }
+
+    const body = (await bindBodyPipe.transform(requirePlainObject(input), {
+      type: 'body',
+      metatype: BindMerchantRequestDto,
+    })) as BindMerchantRequestDto;
+
+    this.enforceSignupRateLimit(request, response);
+
+    return this.onboardMerchant.bindAuthenticated({
+      idempotencyKey,
+      name: body.name,
+      adminId: verified.subject.id,
+      sessionId: verified.sessionId,
+    });
+  }
+
+  private async createAnonymous(
+    input: unknown,
+    idempotencyKey: string | undefined,
+    request: Request,
+    response: Response,
+  ) {
+    const body = (await signupBodyPipe.transform(requirePlainObject(input), {
+      type: 'body',
+      metatype: CreateMerchantRequestDto,
+    })) as CreateMerchantRequestDto;
+
+    this.enforceSignupRateLimit(request, response);
+
+    return this.onboardMerchant.execute({
+      idempotencyKey,
+      name: body.name,
+      admin: body.admin,
+    });
+  }
+
+  private enforceSignupRateLimit(request: Request, response: Response): void {
+    const delay = this.signupRateLimit.retryAfter(request.ip ?? 'unknown');
+    if (delay !== null) {
+      response.setHeader('Retry-After', delay);
+      throw new HttpException(
+        { code: 'RATE_LIMITED', message: 'Too many registration requests.' },
+        429,
+      );
+    }
   }
 
   @Get(':merchantId')

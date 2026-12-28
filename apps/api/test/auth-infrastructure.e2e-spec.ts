@@ -14,6 +14,7 @@ import {
 } from '../src/auth/application/auth.service';
 import {
   AccountLockedException,
+  AuthUnavailableException,
   InvalidCredentialsException,
   RefreshTokenRevokedException,
   SessionCompromisedException,
@@ -169,9 +170,9 @@ describe('Auth infrastructure (e2e)', () => {
     const login = await service.login(email, PASSWORD, ctx);
     const store = newSessionStore();
     const current = await store.findByToken(login.refreshToken);
-    expect(current).not.toBeNull();
+    if (!current) throw new Error('Expected stored session');
 
-    await store.rotate(current!, {
+    await store.rotate(current, {
       nextSessionId: shortId('ses'),
       refreshToken: randomUUID(),
       expiresAt: new Date(Date.now() + 60_000),
@@ -179,7 +180,7 @@ describe('Auth infrastructure (e2e)', () => {
     });
 
     await expect(
-      store.rotate(current!, {
+      store.rotate(current, {
         nextSessionId: shortId('ses'),
         refreshToken: randomUUID(),
         expiresAt: new Date(Date.now() + 60_000),
@@ -215,6 +216,79 @@ describe('Auth infrastructure (e2e)', () => {
       await attempts.countBy({ identifierHash, countsForLockout: true }),
     ).toBe(1);
     await service.login(email, PASSWORD, resetContext);
+  });
+
+  it('keeps refresh token unused in PostgreSQL when signing fails and revokes family under 20 concurrent refreshes', async () => {
+    const signer = new FakeTokenSigner();
+    const service = buildService(signer);
+    const refreshCtx: LoginContext = { ipHash: Buffer.alloc(32, 4) };
+    const login = await service.login(email, PASSWORD, refreshCtx);
+
+    const signSpy = jest
+      .spyOn(signer, 'sign')
+      .mockRejectedValueOnce(new Error('signer outage'));
+    await expect(
+      service.refresh(login.refreshToken, refreshCtx.ipHash),
+    ).rejects.toBeInstanceOf(AuthUnavailableException);
+    signSpy.mockRestore();
+
+    const store = newSessionStore();
+    const untouched = await store.findByToken(login.refreshToken);
+    if (!untouched) throw new Error('Expected untouched session');
+    expect(untouched.usedAt).toBeNull();
+    expect(untouched.revokedAt).toBeNull();
+
+    const outcomes = await Promise.allSettled(
+      Array.from({ length: 20 }, () =>
+        service.refresh(login.refreshToken, refreshCtx.ipHash),
+      ),
+    );
+    const fulfilled = outcomes.filter((o) => o.status === 'fulfilled');
+    const rejected = outcomes.filter(
+      (o): o is PromiseRejectedResult => o.status === 'rejected',
+    );
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(19);
+    for (const r of rejected) {
+      expect(r.reason).toBeInstanceOf(SessionCompromisedException);
+    }
+
+    const [{ live }] = await dataSource.query<Array<{ live: number }>>(
+      'SELECT count(*)::int AS live FROM auth_session WHERE family_id = $1 AND revoked_at IS NULL',
+      [untouched.familyId],
+    );
+    expect(live).toBe(0);
+  });
+
+  it('records LOGOUT auth_event with initiating session_id on single logout and revokeAllFor', async () => {
+    const service = buildService();
+    const logoutCtx: LoginContext = { ipHash: Buffer.alloc(32, 5) };
+    const first = await service.login(email, PASSWORD, logoutCtx);
+    const second = await service.login(email, PASSWORD, logoutCtx);
+    const firstSessionId = first.accessToken.split(':').at(-1);
+    const secondSessionId = second.accessToken.split(':').at(-1);
+    if (!firstSessionId || !secondSessionId) {
+      throw new Error('Expected session IDs');
+    }
+
+    await service.logout(firstSessionId, logoutCtx.ipHash);
+    await service.logout(firstSessionId, logoutCtx.ipHash);
+    await service.revokeAllFor(second.subject, 'LOGOUT', {
+      initiatingSessionId: secondSessionId,
+      ipHash: logoutCtx.ipHash,
+    });
+
+    const events = await dataSource.query<
+      Array<{ session_id: string; kind: string }>
+    >(
+      `SELECT session_id, kind
+         FROM auth_event
+        WHERE subject_id = $1 AND kind = 'LOGOUT' AND session_id IN ($2, $3)`,
+      [adminId, firstSessionId, secondSessionId],
+    );
+    expect(events.map((e) => e.session_id).sort()).toEqual(
+      [firstSessionId, secondSessionId].sort(),
+    );
   });
 
   it('rejects an in-flight successful verification if failures lock the account during signing', async () => {

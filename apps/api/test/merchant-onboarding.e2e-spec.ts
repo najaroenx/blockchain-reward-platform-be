@@ -26,6 +26,8 @@ describe('Merchant signup (PostgreSQL e2e)', () => {
   let db: DataSource;
   const fixtureNames: string[] = [];
   const scopes: string[] = [];
+  const registeredAdminIds: string[] = [];
+  const registeredEmails: string[] = [];
 
   function signup(body: ReturnType<typeof fixture>, key?: string) {
     const scope = anonScopeForEmail(body.admin.email.trim().toLowerCase());
@@ -80,6 +82,37 @@ describe('Merchant signup (PostgreSQL e2e)', () => {
       'DELETE FROM operation WHERE actor_scope = ANY($1::text[])',
       [scopes.splice(0)],
     );
+    if (registeredEmails.length > 0) {
+      const idHashes = registeredEmails
+        .splice(0)
+        .map((e) => sha256Hex(e.trim().toLowerCase()));
+      await db.query(
+        'DELETE FROM login_lockout WHERE identifier_hash = ANY($1::text[])',
+        [idHashes],
+      );
+      await db.query(
+        'DELETE FROM login_attempt WHERE identifier_hash = ANY($1::text[])',
+        [idHashes],
+      );
+    }
+    if (registeredAdminIds.length > 0) {
+      const adminIds = registeredAdminIds.splice(0);
+      await db.query(
+        'DELETE FROM auth_event WHERE subject_id = ANY($1::text[])',
+        [adminIds],
+      );
+      await db.query(
+        'DELETE FROM auth_session WHERE merchant_admin_id = ANY($1::text[]) AND parent_id IS NOT NULL',
+        [adminIds],
+      );
+      await db.query(
+        'DELETE FROM auth_session WHERE merchant_admin_id = ANY($1::text[])',
+        [adminIds],
+      );
+      await db.query('DELETE FROM merchant_admin WHERE id = ANY($1::text[])', [
+        adminIds,
+      ]);
+    }
     const names = fixtureNames.splice(0);
     await db.query(
       "DELETE FROM wallet WHERE owner_kind = 'MERCHANT' AND owner_id IN (SELECT id FROM merchant WHERE name = ANY($1::text[]))",
@@ -325,5 +358,130 @@ describe('Merchant signup (PostgreSQL e2e)', () => {
     ).toMatchObject({
       properties: { password: { writeOnly: true } },
     });
+  });
+
+  it('binds a merchant for an authenticated unbound admin, replays idempotently, rejects extra fields and second shop, and refreshes with merchantId', async () => {
+    const badBearer = await request(app.getHttpServer())
+      .post(route)
+      .set('Authorization', 'Bearer invalid-token')
+      .set('Idempotency-Key', randomUUID())
+      .send({ name: 'Should Reject' })
+      .expect(401);
+    expect(badBearer.body.error.code).toBe('UNAUTHENTICATED');
+
+    const regEmail = `bind-${randomUUID()}@example.test`;
+    registeredEmails.push(regEmail);
+    const reg = await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        email: regEmail,
+        password,
+        displayName: 'Authenticated Owner',
+      })
+      .expect(201);
+    const adminId: string = reg.body.adminId;
+    registeredAdminIds.push(adminId);
+
+    const login = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ email: regEmail, password })
+      .expect(200);
+    const bearer = `Bearer ${login.body.accessToken}`;
+    const refreshCookie = (
+      login.headers['set-cookie'] as unknown as string[]
+    ).find((c) => c.startsWith('refresh_token='));
+    if (!refreshCookie) {
+      throw new Error('Expected refresh_token cookie');
+    }
+
+    const withAdminField = await request(app.getHttpServer())
+      .post(route)
+      .set('Authorization', bearer)
+      .set('Idempotency-Key', randomUUID())
+      .send({
+        name: 'Shop With Admin Field',
+        admin: { email: regEmail, password, displayName: 'No' },
+      })
+      .expect(400);
+    expect(withAdminField.body.error.code).toBe('VALIDATION_FAILED');
+
+    const shopName = 'BE-0305v5 ' + randomUUID();
+    const key = randomUUID();
+    const scope = `merchant_admin:${adminId}`;
+    fixtureNames.push(shopName);
+    scopes.push(scope);
+
+    const created = await request(app.getHttpServer())
+      .post(route)
+      .set('Authorization', bearer)
+      .set('Idempotency-Key', key)
+      .send({ name: shopName })
+      .expect(201);
+    const merchantActorScope = `merchant:${created.body.merchantId}`;
+    scopes.push(merchantActorScope);
+
+    expect(created.headers.location).toBe(
+      route + '/' + created.body.merchantId,
+    );
+    expect(created.headers['cache-control']).toBe('no-store');
+    expect(created.body).toMatchObject({
+      name: shopName,
+      status: 'PENDING',
+      admin: { adminId, email: regEmail },
+      wallet: { address: expect.stringMatching(/^0x[0-9a-f]{40}$/) },
+      provisioning: { status: 'PENDING' },
+    });
+
+    expect(await counts(merchantActorScope, shopName)).toEqual({
+      merchants: 1,
+      admins: 1,
+      wallets: 1,
+      operations: 1,
+      steps: 2,
+      events: 1,
+      outbox: 1,
+      keys: 0,
+    });
+    const [keyRow] = await db.query(
+      'SELECT count(*)::int AS keys FROM idempotency_key WHERE scope = $1 AND key = $2',
+      [scope, key],
+    );
+    expect(keyRow.keys).toBe(1);
+
+    const replay = await request(app.getHttpServer())
+      .post(route)
+      .set('Authorization', bearer)
+      .set('Idempotency-Key', key)
+      .send({ name: shopName })
+      .expect(201);
+    expect(replay.body).toEqual(created.body);
+
+    const reusedDifferentName = await request(app.getHttpServer())
+      .post(route)
+      .set('Authorization', bearer)
+      .set('Idempotency-Key', key)
+      .send({ name: shopName + ' Changed' })
+      .expect(409);
+    expect(reusedDifferentName.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+
+    const secondShop = await request(app.getHttpServer())
+      .post(route)
+      .set('Authorization', bearer)
+      .set('Idempotency-Key', randomUUID())
+      .send({ name: 'Second Shop ' + randomUUID() })
+      .expect(409);
+    expect(secondShop.body.error.code).toBe('MERCHANT_ALREADY_EXISTS');
+
+    const refreshed = await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', refreshCookie.split(';')[0]);
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.headers['set-cookie']).toEqual(
+      expect.arrayContaining([expect.stringContaining('Max-Age=2592000')]),
+    );
+
+    const [, payloadB64] = (refreshed.body.accessToken as string).split('.');
+    const claims = JSON.parse(Buffer.from(payloadB64, 'base64url').toString());
+    expect(claims.merchantId).toBe(created.body.merchantId);
   });
 });

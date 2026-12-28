@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ApiEnv } from './env.schema';
+import { ApiEnv, extractPublicKeyPemBlocks } from './env.schema';
 
 @Injectable()
 export class ConfigService {
@@ -79,8 +79,57 @@ export class ConfigService {
     return this.env.AUTH_SIGNING_KMS_REGION;
   }
 
+  get authVerifyingKeyIds(): readonly string[] {
+    const signingKeyId = this.env.AUTH_SIGNING_KEY_ID;
+    return (this.env.AUTH_VERIFYING_KEY_IDS ?? []).filter(
+      (keyId) => keyId !== signingKeyId,
+    );
+  }
+
   get authSigningPrivateKeyPem(): string | undefined {
     return this.env.AUTH_SIGNING_PRIVATE_KEY_PEM;
+  }
+
+  get authVerifyingPublicKeysPem(): readonly string[] {
+    const raw = this.env.AUTH_VERIFYING_PUBLIC_KEYS_PEM;
+    if (raw === undefined) {
+      return [];
+    }
+    const blocks = extractPublicKeyPemBlocks(raw);
+    if (!blocks) {
+      throw new Error(
+        'AUTH_VERIFYING_PUBLIC_KEYS_PEM must contain one or more PEM PUBLIC KEY blocks',
+      );
+    }
+    return blocks;
+  }
+
+  get authVaultTransit():
+    | {
+        addr: string;
+        token: string;
+        keyName: string;
+        signingVersion?: number;
+        verifyingVersions?: readonly number[];
+      }
+    | undefined {
+    const addr = this.env.AUTH_VAULT_ADDR;
+    const token = this.env.AUTH_VAULT_TOKEN;
+    const keyName = this.env.AUTH_VAULT_TRANSIT_KEY;
+    if (!addr || !token || !keyName) {
+      return undefined;
+    }
+    return {
+      addr,
+      token,
+      keyName,
+      ...(this.env.AUTH_VAULT_SIGNING_VERSION !== undefined
+        ? { signingVersion: this.env.AUTH_VAULT_SIGNING_VERSION }
+        : {}),
+      ...(this.env.AUTH_VAULT_VERIFYING_VERSIONS !== undefined
+        ? { verifyingVersions: this.env.AUTH_VAULT_VERIFYING_VERSIONS }
+        : {}),
+    };
   }
 
   get authTokenBinding() {

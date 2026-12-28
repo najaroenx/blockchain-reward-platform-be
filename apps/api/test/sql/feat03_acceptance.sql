@@ -328,25 +328,82 @@ END $$;
 
 -- =====================================================================
 -- T14 · invariant · ไม่มี session ที่ยังใช้ได้ของผู้ใช้ที่ถูกปิดบัญชี
---       ตรวจทั้งตาราง · ในโค้ด refresh เพิกถอนทั้ง family เมื่อบัญชีถูกปิด
+--       ตรวจทั้งตาราง · trigger ปิด session อัตโนมัติและห้ามเปิดใหม่เมื่อบัญชีถูกปิด
 -- =====================================================================
+INSERT INTO platform_admin (id, username, password_hash)
+VALUES ('plat_acc_1', 'acc_plat_owner', '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$aaaa');
+
 INSERT INTO auth_session (id, subject_kind, merchant_admin_id, family_id,
                           refresh_token_hash, expires_at)
-VALUES ('acc_ses_t14', 'MERCHANT_ADMIN', 'acc_adm_1', 'acc_fam_t14', pg_temp.h('acc-tok-t14'),
+VALUES ('acc_ses_t14_adm', 'MERCHANT_ADMIN', 'acc_adm_1', 'acc_fam_t14a', pg_temp.h('acc-tok-t14a'),
         now() + interval '30 days');
+INSERT INTO auth_session (id, subject_kind, customer_id, family_id,
+                          refresh_token_hash, expires_at)
+VALUES ('acc_ses_t14_cus', 'CUSTOMER', 'acc_cus_1', 'acc_fam_t14c', pg_temp.h('acc-tok-t14c'),
+        now() + interval '30 days');
+INSERT INTO auth_session (id, subject_kind, platform_admin_id, family_id,
+                          refresh_token_hash, expires_at)
+VALUES ('acc_ses_t14_plat', 'PLATFORM_ADMIN', 'plat_acc_1', 'acc_fam_t14p', pg_temp.h('acc-tok-t14p'),
+        now() + interval '30 days');
+
 UPDATE merchant_admin SET disabled_at = now() WHERE id = 'acc_adm_1';
-UPDATE auth_session SET revoked_at = now(), revoked_reason = 'ADMIN_REVOKED'
- WHERE merchant_admin_id = 'acc_adm_1' AND revoked_at IS NULL;
+UPDATE customer SET disabled_at = now() WHERE id = 'acc_cus_1';
+UPDATE platform_admin SET disabled_at = now() WHERE id = 'plat_acc_1';
 
 DO $$
-DECLARE bad int; sample text;
+DECLARE
+  bad int;
+  sample text;
+  revoked_ok int;
+  r_adm text;
+  r_cus text;
+  r_plat text;
+  r_unrevoke text;
 BEGIN
   SELECT count(*), string_agg(s.id, ',' ORDER BY s.id) INTO bad, sample
-    FROM auth_session s JOIN merchant_admin a ON a.id = s.merchant_admin_id
-   WHERE a.disabled_at IS NOT NULL AND s.revoked_at IS NULL AND s.expires_at > now();
-  PERFORM pg_temp.rec('T14', 'ไม่มี session ที่ยังใช้ได้ของบัญชีที่ถูกปิด',
-    CASE WHEN bad = 0 THEN 'PASS' ELSE 'FAIL' END,
-    CASE WHEN bad > 0 THEN format('%s session: %s', bad, left(sample, 200)) END);
+    FROM auth_session s
+    LEFT JOIN merchant_admin a ON a.id = s.merchant_admin_id
+    LEFT JOIN customer c ON c.id = s.customer_id
+    LEFT JOIN platform_admin p ON p.id = s.platform_admin_id
+   WHERE s.revoked_at IS NULL
+     AND (a.disabled_at IS NOT NULL OR c.disabled_at IS NOT NULL OR p.disabled_at IS NOT NULL);
+
+  SELECT count(*) INTO revoked_ok
+    FROM auth_session
+   WHERE id IN ('acc_ses_t14_adm', 'acc_ses_t14_cus', 'acc_ses_t14_plat')
+     AND revoked_at IS NOT NULL
+     AND revoked_reason = 'ADMIN_REVOKED';
+
+  r_adm := pg_temp.try_reject($q$
+    INSERT INTO auth_session (id, subject_kind, merchant_admin_id, family_id,
+                              refresh_token_hash, expires_at)
+    VALUES ('acc_ses_t14_bad1', 'MERCHANT_ADMIN', 'acc_adm_1', 'acc_fam_t14b1',
+            pg_temp.h('acc-tok-t14b1'), now() + interval '30 days')
+  $q$, '23514', 'auth_session', NULL, ARRAY['ck_session_owner_enabled']);
+
+  r_cus := pg_temp.try_reject($q$
+    INSERT INTO auth_session (id, subject_kind, customer_id, family_id,
+                              refresh_token_hash, expires_at)
+    VALUES ('acc_ses_t14_bad2', 'CUSTOMER', 'acc_cus_1', 'acc_fam_t14b2',
+            pg_temp.h('acc-tok-t14b2'), now() + interval '30 days')
+  $q$, '23514', 'auth_session', NULL, ARRAY['ck_session_owner_enabled']);
+
+  r_plat := pg_temp.try_reject($q$
+    INSERT INTO auth_session (id, subject_kind, platform_admin_id, family_id,
+                              refresh_token_hash, expires_at)
+    VALUES ('acc_ses_t14_bad3', 'PLATFORM_ADMIN', 'plat_acc_1', 'acc_fam_t14b3',
+            pg_temp.h('acc-tok-t14b3'), now() + interval '30 days')
+  $q$, '23514', 'auth_session', NULL, ARRAY['ck_session_owner_enabled']);
+
+  r_unrevoke := pg_temp.try_reject($q$
+    UPDATE auth_session SET revoked_at = NULL, revoked_reason = NULL
+     WHERE id = 'acc_ses_t14_adm'
+  $q$, '23514', 'auth_session', NULL, ARRAY['ck_session_owner_enabled']);
+
+  PERFORM pg_temp.rec_checks('T14', 'ไม่มี session ที่ยังใช้ได้ของบัญชีที่ถูกปิด',
+    CASE WHEN bad > 0 THEN format('FAIL: %s session: %s', bad, left(sample, 200)) END,
+    CASE WHEN revoked_ok <> 3 THEN format('FAIL: trigger เพิกถอนได้ %s/3 แถว', revoked_ok) END,
+    r_adm, r_cus, r_plat, r_unrevoke);
 END $$;
 
 -- =====================================================================
@@ -362,6 +419,69 @@ BEGIN
     CASE WHEN bad = 0 THEN 'PASS' ELSE 'FAIL' END,
     CASE WHEN bad > 0 THEN format('%s session: %s', bad, left(sample, 200)) END);
 END $$;
+
+-- =====================================================================
+-- T16 · สมัคร merchant_admin ที่ยังไม่มีร้าน (merchant_id IS NULL) และออก session ได้
+-- =====================================================================
+DO $$
+DECLARE ok boolean;
+BEGIN
+  INSERT INTO merchant_admin (id, email, email_normalized, password_hash, display_name)
+  VALUES ('acc_adm_t16', 'Acc-Reg@Shop.CO.TH', 'acc-reg@shop.co.th',
+          '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$aaaa', 'ผู้สมัครใหม่');
+  INSERT INTO auth_session (id, subject_kind, merchant_admin_id, family_id,
+                            refresh_token_hash, expires_at)
+  VALUES ('acc_ses_t16', 'MERCHANT_ADMIN', 'acc_adm_t16', 'acc_fam_t16',
+          pg_temp.h('acc-tok-t16'), now() + interval '30 days');
+  SELECT EXISTS (
+    SELECT 1
+      FROM merchant_admin a
+      JOIN auth_session s ON s.merchant_admin_id = a.id
+     WHERE a.id = 'acc_adm_t16'
+       AND a.merchant_id IS NULL
+       AND s.id = 'acc_ses_t16'
+       AND s.revoked_at IS NULL
+  ) INTO ok;
+  PERFORM pg_temp.rec('T16', 'สมัคร merchant_admin แบบยังไม่มีร้านและออก session ได้',
+                      CASE WHEN ok THEN 'PASS' ELSE 'FAIL' END);
+EXCEPTION WHEN OTHERS THEN
+  PERFORM pg_temp.rec('T16', 'สมัคร merchant_admin แบบยังไม่มีร้านและออก session ได้',
+                      'ERROR', SQLSTATE || ' · ' || SQLERRM);
+END $$;
+
+-- =====================================================================
+-- T17 · สมัครซ้ำด้วยอีเมลเดิมแต่ตัวใหญ่/มีช่องว่าง ON CONFLICT DO NOTHING ได้ 0 แถวโดยไม่ throw
+-- =====================================================================
+DO $$
+DECLARE n int;
+BEGIN
+  INSERT INTO merchant_admin (id, email, email_normalized, password_hash, display_name)
+  VALUES ('acc_adm_t17', '  ACC-REG@SHOP.CO.TH  ', lower(btrim('  ACC-REG@SHOP.CO.TH  ')),
+          '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$bbbb', 'สมัครซ้ำ')
+  ON CONFLICT (email_normalized) DO NOTHING;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  PERFORM pg_temp.rec('T17', 'สมัครซ้ำด้วยอีเมลเดิมตัวใหญ่/มีช่องว่างได้ 0 rows โดยไม่ throw',
+                      CASE WHEN n = 0 THEN 'PASS' ELSE 'FAIL' END,
+                      format('ROW_COUNT = %s', n));
+EXCEPTION WHEN OTHERS THEN
+  PERFORM pg_temp.rec('T17', 'สมัครซ้ำด้วยอีเมลเดิมตัวใหญ่/มีช่องว่างได้ 0 rows โดยไม่ throw',
+                      'ERROR', SQLSTATE || ' · ' || SQLERRM);
+END $$;
+
+-- =====================================================================
+-- T18 · email_normalized ที่ไม่ผ่าน lower(trim(...)) ถูก ck_admin_email_normalized ปฏิเสธ
+-- =====================================================================
+SELECT pg_temp.rec_checks('T18', 'email_normalized ที่ไม่เป็นตัวพิมพ์เล็กหรือมีช่องว่างถูกปฏิเสธ',
+  pg_temp.try_reject($q$
+    INSERT INTO merchant_admin (id, email, email_normalized, password_hash, display_name)
+    VALUES ('acc_adm_t18a', 'upper@shop.co.th', 'UPPER@shop.co.th',
+            '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$aaaa', 'x')
+  $q$, '23514', 'merchant_admin', ARRAY['email_normalized'], ARRAY['ck_admin_email_normalized']),
+  pg_temp.try_reject($q$
+    INSERT INTO merchant_admin (id, email, email_normalized, password_hash, display_name)
+    VALUES ('acc_adm_t18b', 'space@shop.co.th', ' space@shop.co.th ',
+            '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$aaaa', 'x')
+  $q$, '23514', 'merchant_admin', ARRAY['email_normalized'], ARRAY['ck_admin_email_normalized']));
 
 -- ------------------------------------------------------------- สรุป
 \o

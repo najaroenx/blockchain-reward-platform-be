@@ -48,3 +48,12 @@ export class CreateMerchantRequestDto {
   @Type(() => CreateMerchantAdminRequestDto)
   admin: CreateMerchantAdminRequestDto;
 }
+
+export class BindMerchantRequestDto {
+  @ApiProperty({ minLength: 1, maxLength: 120 })
+  @Transform(trimText)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  name: string;
+}

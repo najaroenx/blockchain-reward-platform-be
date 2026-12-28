@@ -1,3 +1,4 @@
+import { MerchantRequiredException } from '../../auth/application/exceptions/auth.exceptions';
 import { CreateListingUseCase } from './create-listing.use-case';
 import { CreateListingCommand } from './dto/create-listing-command.dto';
 import {
@@ -76,6 +77,13 @@ describe('CreateListingUseCase', () => {
         }),
       ),
     ).rejects.toBeInstanceOf(ForbiddenSellerException);
+    await expect(
+      useCase.execute(
+        command({
+          subject: { kind: 'MERCHANT_ADMIN', id: 'adm_1', merchantId: null },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(MerchantRequiredException);
     expect(repo.calls).toBe(0);
   });
 
