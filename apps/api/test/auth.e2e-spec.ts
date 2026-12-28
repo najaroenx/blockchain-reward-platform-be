@@ -1,10 +1,12 @@
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
+import { inspect } from 'node:util';
 import { Test } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { ConsoleLogger, INestApplication, Logger } from '@nestjs/common';
+import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import * as request from 'supertest';
 import { DataSource } from 'typeorm';
 import { MerchantAdminEntity } from '@app/database';
+import { PinoLoggerService } from '@app/logging';
 import { Argon2PasswordHasher } from '../src/auth/infrastructure/hashing/argon2-password-hasher';
 import { AdminSessionAuthorizer } from '../src/auth/infrastructure/admin-session-authorizer';
 import {
@@ -20,6 +22,7 @@ import {
   TokenVerifierPort,
 } from '../src/auth/application/ports/token-verifier.port';
 import { AppModule } from './../src/app.module';
+import { createOpenApiDocument } from '../src/openapi';
 import { formatThaiDate } from '../src/coupon-types/coupon-type.dto';
 
 const PASSWORD = 'correct-horse-battery-staple';
@@ -48,7 +51,10 @@ function extractRefreshCookie(setCookieHeader: string[] | undefined): string {
   return decodeURIComponent(value);
 }
 
-async function createAuthApp(overrides: NodeJS.ProcessEnv = {}) {
+async function createAuthApp(
+  overrides: NodeJS.ProcessEnv = {},
+  logger?: ConsoleLogger,
+) {
   const env = jest.replaceProperty(process, 'env', {
     ...process.env,
     AUTH_SIGNING_PRIVATE_KEY_PEM:
@@ -64,9 +70,108 @@ async function createAuthApp(overrides: NodeJS.ProcessEnv = {}) {
     const fixture = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
-    return fixture.createNestApplication();
+    return fixture.createNestApplication(logger ? { logger } : undefined);
   } finally {
     env.restore();
+  }
+}
+
+/** Records everything the process writes, including Pino's direct fd writes. */
+function captureLogs() {
+  const chunks: string[] = [];
+  const record = (chunk: unknown) => {
+    chunks.push(
+      chunk instanceof Uint8Array
+        ? Buffer.from(chunk).toString('utf8')
+        : String(chunk),
+    );
+  };
+  // Pino writes through fs.writeSync, so stdout spies alone would miss it.
+  const nodeFs = jest.requireActual<typeof import('node:fs')>('fs');
+  const writeSync = nodeFs.writeSync;
+  const spies: jest.SpyInstance[] = [
+    jest.spyOn(nodeFs, 'writeSync').mockImplementation(((
+      fd: number,
+      data: string | NodeJS.ArrayBufferView,
+      ...rest: unknown[]
+    ) => {
+      if (fd !== 1 && fd !== 2) {
+        return Reflect.apply(writeSync, nodeFs, [fd, data, ...rest]);
+      }
+      record(data);
+      return Buffer.byteLength(data as string);
+    }) as typeof nodeFs.writeSync),
+  ];
+  for (const stream of [process.stdout, process.stderr]) {
+    spies.push(
+      jest.spyOn(stream, 'write').mockImplementation((chunk) => {
+        record(chunk);
+        return true;
+      }),
+    );
+  }
+  for (const method of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+    spies.push(
+      jest.spyOn(console, method).mockImplementation((...args) => {
+        record(args.map((arg) => inspect(arg, { depth: null })).join(' '));
+      }),
+    );
+  }
+  return {
+    text: () => chunks.join('\n'),
+    restore: () => spies.forEach((spy) => spy.mockRestore()),
+  };
+}
+
+function expectDocumented(
+  document: OpenAPIObject,
+  method: 'get' | 'post' | 'delete',
+  path: string,
+  response: request.Response,
+): void {
+  const documented = document.paths[path]?.[method]?.responses?.[
+    String(response.status)
+  ] as
+    | {
+        description?: string;
+        headers?: Record<string, unknown>;
+        content?: Record<string, { schema: { $ref: string } }>;
+      }
+    | undefined;
+  const label = `${method} ${path} ${response.status}`;
+  expect([label, documented]).toEqual([label, expect.any(Object)]);
+
+  const documentedHeaders = Object.keys(documented?.headers ?? {});
+  for (const name of documentedHeaders) {
+    expect([label, name, response.headers[name.toLowerCase()]]).toEqual([
+      label,
+      name,
+      expect.anything(),
+    ]);
+  }
+  for (const name of ['Set-Cookie', 'Retry-After']) {
+    if (response.headers[name.toLowerCase()] !== undefined) {
+      expect([label, documentedHeaders]).toEqual([
+        label,
+        expect.arrayContaining([name]),
+      ]);
+    }
+  }
+
+  const ref = documented?.content?.['application/json']?.schema.$ref;
+  if (response.status === 204) {
+    expect(ref).toBeUndefined();
+    return;
+  }
+  const schema = document.components?.schemas?.[ref?.split('/').pop() ?? ''] as
+    | { properties: Record<string, unknown> }
+    | undefined;
+  expect([label, Object.keys(schema?.properties ?? {}).sort()]).toEqual([
+    label,
+    Object.keys(response.body).sort(),
+  ]);
+  if (response.status >= 400) {
+    expect(documented?.description).toContain(response.body.error.code);
   }
 }
 
@@ -89,7 +194,8 @@ describe('Auth (e2e)', () => {
 
   beforeAll(async () => {
     app = await createAuthApp();
-    await app.init();
+    // One IPv4 listener: supertest would otherwise bind a new port per request.
+    await app.listen(0, '127.0.0.1');
     dataSource = app.get(DataSource);
 
     merchantId = shortId('mch');
@@ -519,7 +625,7 @@ describe('Auth (e2e)', () => {
       LOGIN_IP_LIMIT: '1',
     });
     try {
-      await proxyApp.init();
+      await proxyApp.listen(0, '127.0.0.1');
       const login = (clientIp: string) =>
         request(proxyApp.getHttpServer())
           .post('/api/v1/auth/login')
@@ -565,7 +671,7 @@ describe('Auth (e2e)', () => {
       MERCHANT_SIGNUP_IP_LIMIT: '100',
       TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
     });
-    await featureApp.init();
+    await featureApp.listen(0, '127.0.0.1');
     try {
       for (const invalidBody of [
         { email: 'not-an-email', password: PASSWORD, displayName: 'Owner' },
@@ -768,7 +874,7 @@ describe('Auth (e2e)', () => {
       MERCHANT_SIGNUP_IP_LIMIT: '2',
       TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
     });
-    await rateApp.init();
+    await rateApp.listen(0, '127.0.0.1');
     try {
       for (let i = 0; i < 2; i += 1) {
         const regEmail = `rate-${randomUUID()}@shop.co.th`;
@@ -818,7 +924,7 @@ describe('Auth (e2e)', () => {
       LOGIN_IP_LIMIT: '200',
       TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
     });
-    await lockoutApp.init();
+    await lockoutApp.listen(0, '127.0.0.1');
     try {
       const burstEmail = `burst-${randomUUID()}@shop.co.th`;
       extraEmails.push(burstEmail);
@@ -913,7 +1019,7 @@ describe('Auth (e2e)', () => {
       LOGIN_IP_LIMIT: '200',
       TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
     });
-    await burstApp.init();
+    await burstApp.listen(0, '127.0.0.1');
     try {
       const verifier = burstApp.get<TokenVerifierPort>(TOKEN_VERIFIER);
       const login = await request(burstApp.getHttpServer())
@@ -978,7 +1084,7 @@ describe('Auth (e2e)', () => {
       LOGIN_IP_LIMIT: '200',
       TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
     });
-    await sessionApp.init();
+    await sessionApp.listen(0, '127.0.0.1');
     try {
       const verifier = sessionApp.get<TokenVerifierPort>(TOKEN_VERIFIER);
       const isoEmail = `iso-${randomUUID()}@shop.co.th`;
@@ -1178,7 +1284,7 @@ describe('Auth (e2e)', () => {
       LOGIN_IP_LIMIT: '200',
       TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
     });
-    await guardApp.init();
+    await guardApp.listen(0, '127.0.0.1');
     try {
       const verifier = guardApp.get<TokenVerifierPort>(TOKEN_VERIFIER);
       const targetEmail = `guard-${randomUUID()}@shop.co.th`;
@@ -1270,7 +1376,7 @@ describe('Auth (e2e)', () => {
       LOGIN_IP_LIMIT: '200',
       TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
     });
-    await customerApp.init();
+    await customerApp.listen(0, '127.0.0.1');
     try {
       const issuer = customerApp.get<CustomerSessionIssuerPort>(
         CUSTOMER_SESSION_ISSUER,
@@ -1494,4 +1600,239 @@ describe('Auth (e2e)', () => {
       await customerApp.close();
     }
   }, 30_000);
+
+  describe('across the whole auth flow', () => {
+    type Method = 'get' | 'post' | 'delete';
+    const PLATFORM_LOGIN = '/api/v1/auth/platform/login';
+    const REGISTER = '/api/v1/auth/register';
+    const LOGIN = '/api/v1/auth/login';
+    const REFRESH = '/api/v1/auth/refresh';
+    const LOGOUT = '/api/v1/auth/logout';
+    const SESSIONS = '/api/v1/auth/sessions';
+    const JWKS = '/.well-known/jwks.json';
+
+    const flowPassword = `flow-secret-${randomUUID()}`;
+    const wrongPassword = `wrong-secret-${randomUUID()}`;
+    const canary = `canary-${randomUUID()}`;
+    const calls: {
+      method: Method;
+      path: string;
+      response: request.Response;
+    }[] = [];
+    const tokens: string[] = [];
+    let logs = '';
+    let document: OpenAPIObject;
+
+    beforeAll(async () => {
+      const capture = captureLogs();
+      let flowApp: INestApplication | undefined;
+      try {
+        flowApp = await createAuthApp(
+          {
+            LOG_LEVEL: 'trace',
+            LOGIN_IP_LIMIT: '1000',
+            MERCHANT_SIGNUP_IP_LIMIT: '3',
+          },
+          new ConsoleLogger(),
+        );
+        await flowApp.listen(0, '127.0.0.1');
+        document = createOpenApiDocument(flowApp);
+        const server = flowApp.getHttpServer();
+
+        const send = async (
+          method: Method,
+          path: string,
+          status: number,
+          options: { body?: object; bearer?: string; cookie?: string } = {},
+        ) => {
+          const pending = request(server)[method](path);
+          if (options.bearer)
+            pending.set('Authorization', `Bearer ${options.bearer}`);
+          if (options.cookie)
+            pending.set('Cookie', `refresh_token=${options.cookie}`);
+          const response = await (options.body
+            ? pending.send(options.body)
+            : pending);
+          expect([method, path, response.status]).toEqual([
+            method,
+            path,
+            status,
+          ]);
+          calls.push({ method, path, response });
+          if (response.body.accessToken) tokens.push(response.body.accessToken);
+          return response;
+        };
+        const cookieOf = (response: request.Response) => {
+          const token = extractRefreshCookie(
+            response.headers['set-cookie'] as unknown as string[],
+          );
+          tokens.push(token);
+          return token;
+        };
+
+        const flowEmail = `flow-${randomUUID()}@shop.co.th`;
+        const flowUsername = `flow.${randomUUID().slice(0, 8)}`;
+        extraEmails.push(
+          flowEmail,
+          `platform:${flowUsername}`,
+          `platform:missing.${flowUsername}`,
+        );
+        const registration = {
+          email: flowEmail,
+          password: flowPassword,
+          displayName: 'Flow Owner',
+        };
+        const registered = await send('post', REGISTER, 201, {
+          body: registration,
+        });
+        extraAdminIds.push(registered.body.adminId);
+        await send('post', REGISTER, 400, {
+          body: { ...registration, email: 'not-an-email' },
+        });
+        await send('post', REGISTER, 409, { body: registration });
+        await send('post', REGISTER, 409, { body: registration });
+        await send('post', REGISTER, 429, { body: registration });
+
+        const credentials = { email: flowEmail, password: flowPassword };
+        const login = await send('post', LOGIN, 200, { body: credentials });
+        await send('post', LOGIN, 400, { body: { password: flowPassword } });
+        await send('post', LOGIN, 401, {
+          body: { email: flowEmail, password: wrongPassword },
+        });
+
+        await send('get', JWKS, 200);
+        await send('get', SESSIONS, 401);
+        await send('get', SESSIONS, 200, { bearer: login.body.accessToken });
+
+        await send('post', REFRESH, 401);
+        const firstCookie = cookieOf(login);
+        const refreshed = await send('post', REFRESH, 200, {
+          cookie: firstCookie,
+        });
+        const secondCookie = cookieOf(refreshed);
+        await send('post', REFRESH, 401, { cookie: firstCookie });
+        await send('post', REFRESH, 401, { cookie: secondCookie });
+        await send('get', SESSIONS, 401, {
+          bearer: refreshed.body.accessToken,
+        });
+
+        const second = await send('post', LOGIN, 200, { body: credentials });
+        const expiredCookie = cookieOf(second);
+        await dataSource.query(
+          `UPDATE auth_session
+              SET created_at = now() - interval '2 hours',
+                  expires_at = now() - interval '1 hour'
+            WHERE refresh_token_hash = $1`,
+          [identifierHash(expiredCookie)],
+        );
+        await send('post', REFRESH, 401, { cookie: expiredCookie });
+
+        const third = await send('post', LOGIN, 200, { body: credentials });
+        cookieOf(third);
+        await send('post', LOGOUT, 401);
+        await send('post', LOGOUT, 204, { bearer: third.body.accessToken });
+
+        const fourth = await send('post', LOGIN, 200, { body: credentials });
+        cookieOf(fourth);
+        await send('delete', SESSIONS, 204, {
+          bearer: fourth.body.accessToken,
+        });
+        await send('delete', SESSIONS, 401, {
+          bearer: fourth.body.accessToken,
+        });
+
+        const platformAdminId = shortId('plat');
+        await dataSource.query(
+          'INSERT INTO platform_admin (id, username, password_hash) VALUES ($1, $2, $3)',
+          [
+            platformAdminId,
+            flowUsername,
+            await new Argon2PasswordHasher().hash(flowPassword),
+          ],
+        );
+        extraPlatformAdminIds.push(platformAdminId);
+        await send('post', PLATFORM_LOGIN, 200, {
+          body: { username: flowUsername, password: flowPassword },
+        });
+        await send('post', PLATFORM_LOGIN, 400, { body: {} });
+        for (const [path, body] of [
+          [LOGIN, { email: flowEmail, password: wrongPassword }],
+          [
+            PLATFORM_LOGIN,
+            { username: `missing.${flowUsername}`, password: wrongPassword },
+          ],
+        ] as const) {
+          for (let attempt = 0; attempt < 5; attempt += 1) {
+            await send('post', path, 401, { body });
+          }
+          await send('post', path, 423, { body });
+        }
+
+        new Logger('AuthLogCanary').log(`nest-${canary}`);
+        flowApp.get(PinoLoggerService).log(`pino-${canary}`, {
+          password: flowPassword,
+          accessToken: login.body.accessToken,
+          refreshToken: firstCookie,
+        });
+      } finally {
+        try {
+          await flowApp?.close();
+        } finally {
+          logs = capture.text();
+          capture.restore();
+        }
+      }
+    }, 60_000);
+
+    it('returns only statuses, headers, bodies, and error codes documented in OpenAPI', () => {
+      for (const { method, path, response } of calls) {
+        expectDocumented(document, method, path, response);
+      }
+
+      const refreshCodes = calls
+        .filter(
+          ({ path, response }) => path === REFRESH && response.status === 401,
+        )
+        .map(({ response }) => response.body.error.code);
+      expect(refreshCodes).toEqual([
+        'REFRESH_TOKEN_INVALID',
+        'SESSION_COMPROMISED',
+        'REFRESH_TOKEN_REVOKED',
+        'REFRESH_TOKEN_EXPIRED',
+      ]);
+    });
+
+    it('documents security schemes and signing outages', () => {
+      expect(document.components?.securitySchemes).toMatchObject({
+        bearer: { type: 'http', scheme: 'bearer' },
+        refresh_token: { type: 'apiKey', in: 'cookie', name: 'refresh_token' },
+      });
+      expect(document.paths[REFRESH].post?.security).toEqual([
+        { refresh_token: [] },
+      ]);
+      for (const operation of [
+        document.paths[LOGOUT].post,
+        document.paths[SESSIONS].get,
+        document.paths[SESSIONS].delete,
+      ]) {
+        expect(operation?.security).toEqual([{ bearer: [] }]);
+      }
+      for (const path of [REGISTER, LOGIN, PLATFORM_LOGIN, REFRESH]) {
+        expect(document.paths[path].post?.responses['503']).toMatchObject({
+          description: expect.stringContaining('AUTH_UNAVAILABLE'),
+        });
+      }
+    });
+
+    it('never writes passwords, access tokens, or refresh tokens to the logs', () => {
+      // Prove both loggers were captured before trusting the absence of secrets.
+      expect(logs).toContain(`nest-${canary}`);
+      expect(logs).toContain(`pino-${canary}`);
+      expect(logs).toContain('[redacted]');
+
+      expect(tokens.length).toBeGreaterThanOrEqual(11);
+      const secrets = [flowPassword, wrongPassword, ...tokens];
+      expect(secrets.filter((secret) => logs.includes(secret))).toEqual([]);
+    });
+  });
 });

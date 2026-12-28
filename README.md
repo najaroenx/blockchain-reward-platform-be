@@ -161,7 +161,22 @@ AWS SDK ใช้ credential provider chain ของ API สำหรับส�
 
 ## ทดสอบ Merchant Admin Login
 
-เปิด `/docs` แล้วเรียก `POST /api/v1/auth/login` ด้วย `email` และ `password` ของบัญชีทดสอบ หรือ import [Postman collection](postman/login.postman_collection.json) แล้วตั้งค่า `baseUrl`, `loginEmail` และ `loginPassword`
+| Endpoint | ใช้ทำอะไร |
+| --- | --- |
+| `POST /api/v1/auth/register` | สมัครบัญชีผู้ดูแลร้านก่อนสร้างร้าน |
+| `POST /api/v1/auth/login` | เข้าสู่ระบบ รับ access token และ cookie `refresh_token` |
+| `POST /api/v1/auth/platform/login` | เข้าสู่ระบบสำหรับผู้ดูแลแพลตฟอร์ม ไม่มี refresh token |
+| `POST /api/v1/auth/refresh` | แลก refresh token เป็นชุดใหม่ |
+| `POST /api/v1/auth/logout` | ออกจาก session ปัจจุบัน |
+| `GET /api/v1/auth/sessions` | ดู session ที่ยังใช้ได้ของบัญชี |
+| `DELETE /api/v1/auth/sessions` | ออกจากทุก session ของบัญชี |
+| `GET /.well-known/jwks.json` | public key สำหรับตรวจ access token |
+
+refresh token แต่ละตัวใช้ได้ครั้งเดียว ถ้าส่งตัวที่ใช้แล้วซ้ำ ระบบจะตอบ `401 SESSION_COMPROMISED` และยกเลิกทุก session ที่ต่อมาจากการเข้าสู่ระบบครั้งนั้น
+ดูการเปลี่ยน signing key ที่ [docs/jwt-key-rotation.md](docs/jwt-key-rotation.md) และการจัดการบัญชีผู้ดูแลแพลตฟอร์มที่ [docs/platform-admin.md](docs/platform-admin.md)
+
+เปิด `/docs` เพื่อเรียก API เอง หรือ import [Postman collection](postman/login.postman_collection.json) ตั้ง `baseUrl` แล้วรันทั้งชุดตามลำดับกับฐานทดสอบ
+collection จะสมัครบัญชีใหม่ให้เอง ถ้าต้องการใช้บัญชีที่มีอยู่ ให้ตั้ง `loginEmail` และ `loginPassword` การรันจะยกเลิกทุก session ของบัญชีที่ใช้
 
 ตั้งอายุ access token ของ Login และ Refresh ด้วย `AUTH_ACCESS_TOKEN_TTL_SECONDS` ค่าเริ่มต้นคือ 1 วัน (86,400 วินาที) หากปรับค่า ให้ตั้ง `accessTokenTtlSeconds` ใน Postman ให้ตรงกับ API
 

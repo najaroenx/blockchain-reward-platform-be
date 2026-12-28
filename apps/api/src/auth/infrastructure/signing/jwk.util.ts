@@ -1,14 +1,5 @@
 import { createHash, KeyObject } from 'node:crypto';
-
-export interface PublicJwk {
-  readonly kid: string;
-  readonly kty: 'EC';
-  readonly crv: 'P-256';
-  readonly alg: 'ES256';
-  readonly use: 'sig';
-  readonly x: string;
-  readonly y: string;
-}
+import { PublicJwk } from '../../application/ports/public-jwks.port';
 
 export function toPublicJwk(publicKey: KeyObject): PublicJwk {
   if (publicKey.type !== 'public') {

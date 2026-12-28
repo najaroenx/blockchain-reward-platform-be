@@ -10,7 +10,11 @@ import {
   TOKEN_VERIFIER,
   TokenVerifierPort,
 } from '../../application/ports/token-verifier.port';
-import { PublicJwk, toPublicJwk } from './jwk.util';
+import {
+  PUBLIC_JWKS,
+  PublicJwk,
+} from '../../application/ports/public-jwks.port';
+import { toPublicJwk } from './jwk.util';
 import { KmsTokenSigner } from './kms-token-signer';
 import { LocalPemTokenSigner } from './local-pem-token-signer';
 import { Es256TokenVerifier } from './token-verifier';
@@ -19,8 +23,6 @@ import {
   VaultFetch,
   VaultTransitTokenSigner,
 } from './vault-transit-token-signer';
-
-export const PUBLIC_JWKS = Symbol('PUBLIC_JWKS');
 
 const SIGNING_ADAPTERS = Symbol('SIGNING_ADAPTERS');
 

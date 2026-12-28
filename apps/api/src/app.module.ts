@@ -12,7 +12,6 @@ import { AppConfigModule, ConfigService } from '@app/config';
 import { LoggingModule } from '@app/logging';
 import { DatabaseModule } from '@app/database';
 import { AuthModule } from './auth/auth.module';
-import { JwksModule } from './auth/jwks.module';
 import { CouponTypeModule } from './coupon-types/coupon-type.module';
 import { CouponTypesModule } from './coupon-types/coupon-types.module';
 import { CouponsModule } from './coupons/coupons.module';
@@ -39,7 +38,6 @@ import { RequestIdMiddleware } from './common/http/request-id.middleware';
     HealthModule,
     ListingsModule,
     AuthModule,
-    JwksModule,
     IdempotencyModule,
     CouponTypesModule,
     CouponsModule,

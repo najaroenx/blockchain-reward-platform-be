@@ -55,7 +55,8 @@ async function createAppWithEnv(
       imports: [AppModule],
     }).compile();
     const app = fixture.createNestApplication({ logger: false });
-    await app.init();
+    // One IPv4 listener: supertest would otherwise bind a new port per request.
+    await app.listen(0, '127.0.0.1');
     return app;
   } finally {
     env.restore();

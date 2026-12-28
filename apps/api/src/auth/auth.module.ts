@@ -39,14 +39,12 @@ import { Argon2PasswordHasher } from './infrastructure/hashing/argon2-password-h
 import { SqlAdminAccountReader } from './infrastructure/sql-admin-account-reader';
 import { SqlAuthSessionStore } from './infrastructure/sql-auth-session-store';
 import { SqlLoginAttemptTracker } from './infrastructure/sql-login-attempt-tracker';
-import {
-  PUBLIC_JWKS,
-  tokenSigningProviders,
-} from './infrastructure/signing/token-signing.provider';
-import type { PublicJwk } from './infrastructure/signing/jwk.util';
+import { PUBLIC_JWKS, PublicJwk } from './application/ports/public-jwks.port';
+import { tokenSigningProviders } from './infrastructure/signing/token-signing.provider';
 import { AdminSessionAuthorizer } from './infrastructure/admin-session-authorizer';
 import { RolesGuard } from './presentation/guards/roles.guard';
 import { AuthController } from './presentation/auth.controller';
+import { JwksController } from './presentation/jwks.controller';
 import { BearerAuthGuard } from './presentation/guards/bearer-auth.guard';
 import {
   COOKIE_PATH,
@@ -93,7 +91,7 @@ registerException(SessionCompromisedException, 401, 'SESSION_COMPROMISED');
       LoginLockoutEntity,
     ]),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, JwksController],
   exports: [
     TOKEN_VERIFIER,
     PUBLIC_JWKS,

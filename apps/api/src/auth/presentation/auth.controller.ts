@@ -16,13 +16,17 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiBody,
   ApiConflictResponse,
+  ApiCookieAuth,
   ApiCreatedResponse,
+  ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
   ApiResponse,
   ApiServiceUnavailableResponse,
+  ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -100,6 +104,21 @@ const retryAfterHeader = {
   },
 };
 
+const refreshCookieHeader = {
+  'Set-Cookie': {
+    description: `Refresh token in the ${REFRESH_COOKIE} cookie with HttpOnly, Secure, SameSite=Strict, Path=${COOKIE_PATH}, and Max-Age=${REFRESH_TTL_SECONDS}.`,
+    schema: { type: 'string' },
+  },
+};
+
+const clearedCookieHeader = {
+  'Set-Cookie': {
+    description: `Clears the ${REFRESH_COOKIE} cookie at Path=${COOKIE_PATH}.`,
+    schema: { type: 'string' },
+  },
+};
+
+@ApiTags('Auth')
 @Controller('api/v1/auth')
 export class AuthController {
   private readonly registerHits = new Map<string, number[]>();
@@ -214,7 +233,29 @@ export class AuthController {
       'Log in as a platform administrator with a short-lived access token',
   })
   @ApiOkResponse({ type: LoginResponseDto })
-  @ApiUnauthorizedResponse({ type: LoginErrorResponseDto })
+  @ApiBadRequestResponse({
+    description: 'bad_request. Invalid login request body.',
+    type: LoginErrorResponseDto,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'INVALID_CREDENTIALS. The username or password is invalid.',
+    type: LoginErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 423,
+    description: 'ACCOUNT_LOCKED. The login is temporarily locked.',
+    type: LoginErrorResponseDto,
+    headers: retryAfterHeader,
+  })
+  @ApiTooManyRequestsResponse({
+    description: 'RATE_LIMITED. The client reached its login request limit.',
+    type: LoginErrorResponseDto,
+    headers: retryAfterHeader,
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'AUTH_UNAVAILABLE. Access token signing is unavailable.',
+    type: LoginErrorResponseDto,
+  })
   async loginPlatform(
     @Body() body: PlatformLoginRequestDto,
     @Req() request: Request,
@@ -245,15 +286,10 @@ export class AuthController {
   @ApiOperation({ summary: 'Log in as a merchant administrator' })
   @ApiOkResponse({
     type: LoginResponseDto,
-    headers: {
-      'Set-Cookie': {
-        description: `Refresh token in the ${REFRESH_COOKIE} cookie with HttpOnly, Secure, SameSite=Strict, Path=${COOKIE_PATH}, and Max-Age=${REFRESH_TTL_SECONDS}.`,
-        schema: { type: 'string' },
-      },
-    },
+    headers: refreshCookieHeader,
   })
   @ApiBadRequestResponse({
-    description: 'Invalid login request body.',
+    description: 'bad_request. Invalid login request body.',
     type: LoginErrorResponseDto,
   })
   @ApiUnauthorizedResponse({
@@ -308,6 +344,22 @@ export class AuthController {
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
   @Header('Pragma', 'no-cache')
+  @ApiOperation({
+    summary: 'Rotate the refresh token and issue a new access token',
+    description:
+      'Each refresh token works once. Presenting a used token revokes every session in its family.',
+  })
+  @ApiCookieAuth(REFRESH_COOKIE)
+  @ApiOkResponse({ type: RefreshResponseDto, headers: refreshCookieHeader })
+  @ApiUnauthorizedResponse({
+    description:
+      'REFRESH_TOKEN_INVALID, REFRESH_TOKEN_EXPIRED, REFRESH_TOKEN_REVOKED, or SESSION_COMPROMISED when a used token is presented again.',
+    type: LoginErrorResponseDto,
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'AUTH_UNAVAILABLE. Access token signing is unavailable.',
+    type: LoginErrorResponseDto,
+  })
   async refresh(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
@@ -327,6 +379,17 @@ export class AuthController {
   @Post('logout')
   @HttpCode(204)
   @UseGuards(BearerAuthGuard)
+  @ApiOperation({ summary: 'Log out the current session' })
+  @ApiBearerAuth()
+  @ApiNoContentResponse({
+    description: 'Logged out. Repeated calls with the same token also succeed.',
+    headers: clearedCookieHeader,
+  })
+  @ApiUnauthorizedResponse({
+    description:
+      'unauthorized. The bearer token is missing, invalid, or expired.',
+    type: LoginErrorResponseDto,
+  })
   async logout(
     @CurrentAuthContext() auth: VerifiedToken,
     @Req() request: Request,
@@ -338,6 +401,14 @@ export class AuthController {
 
   @Get('sessions')
   @UseGuards(BearerAuthGuard)
+  @ApiOperation({ summary: 'List live sessions for the current account' })
+  @ApiBearerAuth()
+  @ApiOkResponse({ type: SessionsResponseDto })
+  @ApiUnauthorizedResponse({
+    description:
+      'unauthorized. The bearer token is missing, invalid, or expired. UNAUTHENTICATED. The session is revoked or its owner is disabled.',
+    type: LoginErrorResponseDto,
+  })
   async listSessions(
     @CurrentAuthContext() auth: VerifiedToken,
   ): Promise<SessionsResponseDto> {
@@ -352,6 +423,17 @@ export class AuthController {
   @Delete('sessions')
   @HttpCode(204)
   @UseGuards(BearerAuthGuard)
+  @ApiOperation({ summary: 'Revoke every session for the current account' })
+  @ApiBearerAuth()
+  @ApiNoContentResponse({
+    description: 'Every session for the account is revoked.',
+    headers: clearedCookieHeader,
+  })
+  @ApiUnauthorizedResponse({
+    description:
+      'unauthorized. The bearer token is missing, invalid, or expired. UNAUTHENTICATED. The session is revoked or its owner is disabled.',
+    type: LoginErrorResponseDto,
+  })
   async revokeAllSessions(
     @CurrentAuthContext() auth: VerifiedToken,
     @Req() request: Request,

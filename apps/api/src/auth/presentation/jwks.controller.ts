@@ -1,7 +1,9 @@
 import { Controller, Get, Header, HttpCode, Inject } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation } from '@nestjs/swagger';
-import { PUBLIC_JWKS, PublicJwk } from '../auth.module';
+import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { PUBLIC_JWKS, PublicJwk } from '../application/ports/public-jwks.port';
+import { JwksResponseDto } from './dto/jwks-response.dto';
 
+@ApiTags('Auth')
 @Controller('.well-known')
 export class JwksController {
   constructor(
@@ -16,9 +18,17 @@ export class JwksController {
     security: [],
   })
   @ApiOkResponse({
-    description: 'Active public EC P-256 verification keys.',
+    description:
+      'Every public EC P-256 key this API accepts, including keys being rotated in or out.',
+    type: JwksResponseDto,
+    headers: {
+      'Cache-Control': {
+        description: 'Always `public, max-age=60`.',
+        schema: { type: 'string' },
+      },
+    },
   })
-  getJwks(): { readonly keys: readonly PublicJwk[] } {
+  getJwks(): JwksResponseDto {
     return { keys: this.jwks };
   }
 }

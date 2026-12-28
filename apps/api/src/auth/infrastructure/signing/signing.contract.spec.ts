@@ -15,7 +15,8 @@ import { TokenVerificationErrorException } from '../../application/exceptions/au
 import { TokenSignerPort } from '../../application/ports/token-signer.port';
 import { TokenVerifierPort } from '../../application/ports/token-verifier.port';
 import { Subject } from '../../domain/subject';
-import { PublicJwk, toPublicJwk } from './jwk.util';
+import { PublicJwk } from '../../application/ports/public-jwks.port';
+import { toPublicJwk } from './jwk.util';
 import { base64url, signToken } from './jwt';
 import { KmsTokenSigner } from './kms-token-signer';
 import { LocalPemTokenSigner } from './local-pem-token-signer';

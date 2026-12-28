@@ -1,7 +1,8 @@
 import { createPublicKey, KeyObject } from 'node:crypto';
 import { TokenSignerPort } from '../../application/ports/token-signer.port';
 import { Subject } from '../../domain/subject';
-import { PublicJwk, toPublicJwk } from './jwk.util';
+import { PublicJwk } from '../../application/ports/public-jwks.port';
+import { toPublicJwk } from './jwk.util';
 import { derToRaw, signToken, TokenBinding } from './jwt';
 
 const VAULT_SIGNATURE_PATTERN = /^vault:v\d+:([A-Za-z0-9+/=]+)$/;
