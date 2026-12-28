@@ -248,7 +248,8 @@ postgresSuite('Stack regression (local disposable PostgreSQL)', () => {
       imports: [AppModule],
     }).compile();
     app = module.createNestApplication({ logger: false });
-    await app.init();
+    // One IPv4 listener: supertest would otherwise bind a new port per request.
+    await app.listen(0, '127.0.0.1');
 
     const login = await request(app.getHttpServer())
       .post('/api/v1/auth/login')
@@ -313,6 +314,16 @@ postgresSuite('Stack regression (local disposable PostgreSQL)', () => {
          JOIN operation_event e ON e.operation_id = o.id WHERE p.id = $1`,
         [accepted.body.pointTypeId],
       );
+    // Later migrations sit on top of 0027, so revert them before testing it.
+    const newer = await migrations.query<{ name: string }[]>(
+      `SELECT name FROM typeorm_migrations
+       WHERE timestamp > (SELECT timestamp FROM typeorm_migrations WHERE name = $1)`,
+      ['PointTypeDraftBusiness1732600000027'],
+    );
+    for (let i = 0; i < newer.length; i += 1) {
+      await migrations.undoLastMigration();
+    }
+
     const before = await snapshot();
     expect(before).toHaveLength(1);
     await expect(migrations.undoLastMigration()).rejects.toThrow(
@@ -344,6 +355,6 @@ postgresSuite('Stack regression (local disposable PostgreSQL)', () => {
       ),
     ).toHaveLength(0);
     expect(await snapshot()).toHaveLength(1);
-    expect(await migrations.runMigrations()).toHaveLength(1);
+    expect(await migrations.runMigrations()).toHaveLength(newer.length + 1);
   }, 180_000);
 });
