@@ -16,12 +16,17 @@ import {
 } from './exceptions/auth.exceptions';
 import {
   AdminAccountReaderPort,
+  EnabledAdmin,
   PlatformAccount,
 } from './ports/admin-account-reader.port';
-import { AuthSessionStorePort } from './ports/auth-session-store.port';
+import {
+  AuthSessionStorePort,
+  RevokeAllOptions,
+} from './ports/auth-session-store.port';
 import { LoginAttemptTrackerPort } from './ports/login-attempt-tracker.port';
 import { PasswordHasherPort } from './ports/password-hasher.port';
 import { TokenSignerPort } from './ports/token-signer.port';
+import { VerifiedToken } from './ports/token-verifier.port';
 
 export const REFRESH_TTL_SECONDS = 60 * 60 * 24 * 30;
 
@@ -33,7 +38,7 @@ const DUMMY_PASSWORD_HASH =
   '$argon2id$v=19$m=65536,t=3,p=4$AAAAAAAAAAAAAAAAAAAAAA$' +
   'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
-/** 256 bits from a CSPRNG, url-safe. Never stored as presented — only its sha256. */
+/** 256 bits from a CSPRNG, url-safe. Never stored as presented; only its sha256 is stored. */
 function newRefreshToken(): string {
   return randomBytes(32).toString('base64url');
 }
@@ -44,7 +49,7 @@ export interface LoginContext {
 }
 
 /**
- * Plain class, no Nest/TypeORM — ported from legacy-python's AuthService.
+ * Plain class, no Nest/TypeORM, ported from legacy-python's AuthService.
  * Wiring (which port implementations to inject) is the module's job.
  */
 export class AuthService {
@@ -213,91 +218,120 @@ export class AuthService {
       throw new RefreshTokenInvalidException();
     }
 
-    // Presented a second time: only possible if someone else now holds this token too.
-    // Revoking the whole family, not just this request, is the point — see migration
-    // 0005_feat03_revoke_reason's `uq_session_parent` index, which is what actually enforces
-    // the "rotates into exactly one child" half of this guarantee. The revocation must commit
-    // even though this method also throws: the repository/use-case boundary that runs this must
-    // commit inside its own transaction before the exception propagates out, not let it roll back.
-    if (current.usedAt !== null) {
-      const revokedCount = await this.sessions.revokeFamily(
-        current.familyId,
-        'REUSE_DETECTED',
-      );
-      throw new SessionCompromisedException(current.familyId, revokedCount);
-    }
-
-    if (current.revokedAt !== null) {
-      throw new RefreshTokenRevokedException();
-    }
-    if (current.expiresAt.getTime() <= Date.now()) {
-      throw new RefreshTokenExpiredException();
-    }
-
     const adminId = current.merchantAdminId;
     if (adminId === null) {
-      throw new Error(
-        'invariant violated: merchant_admin session with no merchantAdminId',
-      );
-    }
-
-    // FEAT-03 T14: a disabled account keeps no live session. `login` already refuses it, but
-    // a refresh token issued before the account was disabled would otherwise keep minting
-    // access tokens for up to REFRESH_TTL_SECONDS. Revoke every session of the account, not
-    // only this family, so its other devices stop too. Same commit requirement as the reuse
-    // branch above.
-    const enabledAdmin = await this.accounts.findEnabledAdmin(adminId);
-    if (enabledAdmin === null) {
-      await this.sessions.revokeAllForAdmin(adminId, 'ADMIN_REVOKED');
-      throw new RefreshTokenRevokedException();
+      throw new RefreshTokenInvalidException();
     }
 
     const nextSessionId = recordId(HashPrefix.SESSION);
     const nextRefreshToken = newRefreshToken();
     const expiresAt = new Date(Date.now() + REFRESH_TTL_SECONDS * 1000);
 
-    await this.sessions.rotate(current, {
+    // Sign before touching DB so a Vault/KMS outage leaves the current refresh token valid.
+    let owner: EnabledAdmin | null = null;
+    let accessToken: string | null = null;
+    if (
+      current.usedAt === null &&
+      current.revokedAt === null &&
+      current.expiresAt.getTime() > Date.now()
+    ) {
+      owner = await this.accounts.findEnabledAdmin(adminId);
+      if (owner !== null) {
+        try {
+          accessToken = await this.signer.sign(
+            {
+              kind: ActorKind.MERCHANT_ADMIN,
+              id: adminId,
+              merchantId: owner.merchantId,
+            },
+            nextSessionId,
+            this.accessTokenTtlSeconds,
+          );
+        } catch (cause) {
+          throw new AuthUnavailableException(cause);
+        }
+      }
+    }
+
+    const txResult = await this.sessions.rotateOrReject({
+      sessionId: current.id,
       nextSessionId,
-      refreshToken: nextRefreshToken,
+      nextRefreshToken,
       expiresAt,
       ipHash,
     });
 
-    const subject: Subject = {
-      kind: ActorKind.MERCHANT_ADMIN,
-      id: adminId,
-      merchantId: enabledAdmin.merchantId,
-    };
-    const accessToken = await this.signer.sign(
-      subject,
-      nextSessionId,
-      this.accessTokenTtlSeconds,
-    );
-    return {
-      subject,
-      accessToken,
-      refreshToken: nextRefreshToken,
-      expiresIn: this.accessTokenTtlSeconds,
-    };
+    switch (txResult.outcome) {
+      case 'compromised':
+        throw new SessionCompromisedException(
+          txResult.familyId,
+          txResult.revokedCount,
+        );
+      case 'revoked':
+        throw new RefreshTokenRevokedException();
+      case 'expired':
+        throw new RefreshTokenExpiredException();
+      case 'rotated': {
+        const subject: Subject = {
+          kind: ActorKind.MERCHANT_ADMIN,
+          id: adminId,
+          merchantId: txResult.merchantId,
+        };
+        if (
+          accessToken === null ||
+          owner === null ||
+          txResult.merchantId !== owner.merchantId
+        ) {
+          try {
+            accessToken = await this.signer.sign(
+              subject,
+              nextSessionId,
+              this.accessTokenTtlSeconds,
+            );
+          } catch (cause) {
+            throw new AuthUnavailableException(cause);
+          }
+        }
+        return {
+          subject,
+          accessToken,
+          refreshToken: nextRefreshToken,
+          expiresIn: this.accessTokenTtlSeconds,
+        };
+      }
+    }
   }
 
-  async logout(sessionId: string): Promise<void> {
-    await this.sessions.revoke(sessionId, 'LOGOUT');
+  async logout(sessionId: string, ipHash: Buffer | null = null): Promise<void> {
+    await this.sessions.revoke(sessionId, 'LOGOUT', ipHash);
   }
 
   async revokeAllFor(
     adminId: string,
-    reason = 'ADMIN_REVOKED',
+    reason = 'LOGOUT',
     platform = false,
+    options?: RevokeAllOptions,
   ): Promise<number> {
-    return this.sessions.revokeAllForAdmin(adminId, reason, platform);
+    if (options?.callerIdentity) {
+      await this.sessions.requireLiveSession(options.callerIdentity);
+    }
+    return this.sessions.revokeAllForAdmin(adminId, reason, platform, options);
   }
 
   async listSessions(
     adminId: string,
     currentSessionId: string,
     platform = false,
+    callerIdentity?: VerifiedToken,
   ): Promise<readonly SessionSummary[]> {
+    await this.sessions.requireLiveSession(
+      callerIdentity ?? {
+        subject: platform
+          ? { kind: ActorKind.PLATFORM_ADMIN, id: adminId, merchantId: null }
+          : { kind: ActorKind.MERCHANT_ADMIN, id: adminId, merchantId: null },
+        sessionId: currentSessionId,
+      },
+    );
     const live = await this.sessions.listLiveForAdmin(adminId, platform);
     return live.map((s) => ({
       sessionId: s.id,

@@ -475,7 +475,10 @@ describe('Merchant signup (PostgreSQL e2e)', () => {
     const refreshed = await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
       .set('Cookie', refreshCookie.split(';')[0]);
-    expect([200, 201]).toContain(refreshed.status);
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.headers['set-cookie']).toEqual(
+      expect.arrayContaining([expect.stringContaining('Max-Age=2592000')]),
+    );
 
     const [, payloadB64] = (refreshed.body.accessToken as string).split('.');
     const claims = JSON.parse(Buffer.from(payloadB64, 'base64url').toString());

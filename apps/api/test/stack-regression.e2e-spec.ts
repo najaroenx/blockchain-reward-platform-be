@@ -264,7 +264,7 @@ postgresSuite('Stack regression (local disposable PostgreSQL)', () => {
     const refreshed = await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
       .set('Cookie', cookie.split(';')[0])
-      .expect(201);
+      .expect(200);
     for (const response of [login, refreshed]) {
       expect(response.body.expiresIn).toBe(3600);
       const payload = JSON.parse(

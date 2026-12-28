@@ -32,8 +32,10 @@ function extractRefreshCookie(setCookieHeader: string[] | undefined): string {
   const cookie = (setCookieHeader ?? []).find((c) =>
     c.startsWith('refresh_token='),
   );
-  expect(cookie).toBeDefined();
-  const value = cookie!.split(';')[0].split('=')[1];
+  if (!cookie) {
+    throw new Error('Expected refresh_token Set-Cookie header');
+  }
+  const value = cookie.split(';')[0].split('=')[1];
   return decodeURIComponent(value);
 }
 
@@ -294,7 +296,18 @@ describe('Auth (e2e)', () => {
     const refreshed = await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
       .set('Cookie', `refresh_token=${originalRefreshToken}`);
-    expect(refreshed.status).toBe(201);
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.headers['cache-control']).toBe('no-store');
+    expect(refreshed.headers['pragma']).toBe('no-cache');
+    expect(refreshed.headers['set-cookie']).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Max-Age=2592000'),
+        expect.stringContaining('HttpOnly'),
+        expect.stringContaining('Secure'),
+        expect.stringContaining('SameSite=Strict'),
+        expect.stringContaining('Path=/api/v1/auth'),
+      ]),
+    );
     const nextRefreshToken = extractRefreshCookie(
       refreshed.headers['set-cookie'] as unknown as string[],
     );
@@ -380,6 +393,11 @@ describe('Auth (e2e)', () => {
       .delete('/api/v1/auth/sessions')
       .set('Authorization', `Bearer ${accessToken}`);
     expect(revokeAll.status).toBe(204);
+    const clearedOnDelete = (
+      revokeAll.headers['set-cookie'] as unknown as string[]
+    )?.find((c) => c.startsWith('refresh_token='));
+    expect(clearedOnDelete).toBeDefined();
+    expect(clearedOnDelete).toContain('Path=/api/v1/auth');
 
     const phoneAfter = await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
@@ -660,7 +678,10 @@ describe('Auth (e2e)', () => {
       const refreshed = await request(featureApp.getHttpServer())
         .post('/api/v1/auth/refresh')
         .set('Cookie', `refresh_token=${firstRefreshToken}`);
-      expect([200, 201]).toContain(refreshed.status);
+      expect(refreshed.status).toBe(200);
+      expect(refreshed.headers['set-cookie']).toEqual(
+        expect.arrayContaining([expect.stringContaining('Max-Age=2592000')]),
+      );
       const postShopBearer = `Bearer ${refreshed.body.accessToken}`;
 
       const couponAllowed = await request(featureApp.getHttpServer())
@@ -827,6 +848,363 @@ describe('Auth (e2e)', () => {
       }
     } finally {
       await lockoutApp.close();
+    }
+  }, 30_000);
+
+  it('BE-0307c: handles 20 concurrent refreshes of the same token with 1 200, 19 401 SESSION_COMPROMISED, 0 500s, and 0 live family rows', async () => {
+    const burstApp = await createAuthApp({
+      LOGIN_IP_LIMIT: '200',
+      TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
+    });
+    await burstApp.init();
+    try {
+      const verifier = burstApp.get<TokenVerifierPort>(TOKEN_VERIFIER);
+      const login = await request(burstApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '198.51.100.80')
+        .send({ email, password: PASSWORD })
+        .expect(200);
+      const sharedRefresh = extractRefreshCookie(
+        login.headers['set-cookie'] as unknown as string[],
+      );
+      const verifiedLogin = await verifier.verify(login.body.accessToken);
+      const [{ family_id: familyId }] = await dataSource.query<
+        Array<{ family_id: string }>
+      >('SELECT family_id FROM auth_session WHERE id = $1', [
+        verifiedLogin.sessionId,
+      ]);
+
+      const responses = await Promise.all(
+        Array.from({ length: 20 }, (_, idx) =>
+          request(burstApp.getHttpServer())
+            .post('/api/v1/auth/refresh')
+            .set('X-Forwarded-For', `198.51.100.${100 + idx}`)
+            .set('Cookie', `refresh_token=${sharedRefresh}`),
+        ),
+      );
+
+      expect(responses.filter((r) => r.status === 500)).toHaveLength(0);
+      const succeeded = responses.filter((r) => r.status === 200);
+      const compromised = responses.filter((r) => r.status === 401);
+      expect(succeeded).toHaveLength(1);
+      expect(compromised).toHaveLength(19);
+      expect(succeeded[0].headers['set-cookie']).toEqual(
+        expect.arrayContaining([expect.stringContaining('Max-Age=2592000')]),
+      );
+      for (const res of compromised) {
+        expect(res.body.error.code).toBe('SESSION_COMPROMISED');
+      }
+
+      const [{ live }] = await dataSource.query<Array<{ live: number }>>(
+        'SELECT count(*)::int AS live FROM auth_session WHERE family_id = $1 AND revoked_at IS NULL',
+        [familyId],
+      );
+      expect(live).toBe(0);
+
+      const reuseEvents = await dataSource.query<
+        Array<{ session_id: string; family_id: string }>
+      >(
+        `SELECT session_id, metadata->>'familyId' AS family_id
+           FROM auth_event
+          WHERE kind = 'REUSE_DETECTED' AND session_id = $1`,
+        [verifiedLogin.sessionId],
+      );
+      expect(reuseEvents.length).toBeGreaterThanOrEqual(1);
+      expect(reuseEvents[0].family_id).toBe(familyId);
+    } finally {
+      await burstApp.close();
+    }
+  }, 30_000);
+
+  it('BE-0307c & BE-0308: isolates multi-device families on reuse and logout, keeps logout idempotent, and audits LOGOUT with session_id on single and all-session revocation', async () => {
+    const sessionApp = await createAuthApp({
+      LOGIN_IP_LIMIT: '200',
+      TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
+    });
+    await sessionApp.init();
+    try {
+      const verifier = sessionApp.get<TokenVerifierPort>(TOKEN_VERIFIER);
+      const isoEmail = `iso-${randomUUID()}@shop.co.th`;
+      extraEmails.push(isoEmail);
+      const reg = await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/register')
+        .set('X-Forwarded-For', '198.51.100.140')
+        .send({
+          email: isoEmail,
+          password: PASSWORD,
+          displayName: 'Multi Device Owner',
+        })
+        .expect(201);
+      const targetAdminId: string = reg.body.adminId;
+      extraAdminIds.push(targetAdminId);
+
+      // Family isolation: compromising phone (fam_1) leaves laptop (fam_2) alive.
+      const phone1 = await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '198.51.100.141')
+        .send({ email: isoEmail, password: PASSWORD })
+        .expect(200);
+      const laptop1 = await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '198.51.100.142')
+        .send({ email: isoEmail, password: PASSWORD })
+        .expect(200);
+      const phone1Refresh = extractRefreshCookie(
+        phone1.headers['set-cookie'] as unknown as string[],
+      );
+      const laptop1Refresh = extractRefreshCookie(
+        laptop1.headers['set-cookie'] as unknown as string[],
+      );
+
+      const phone1Rotated = await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${phone1Refresh}`)
+        .expect(200);
+      const phone1ChildRefresh = extractRefreshCookie(
+        phone1Rotated.headers['set-cookie'] as unknown as string[],
+      );
+
+      const phone1Reuse = await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${phone1Refresh}`)
+        .expect(401);
+      expect(phone1Reuse.body.error.code).toBe('SESSION_COMPROMISED');
+
+      const phone1ChildAfter = await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${phone1ChildRefresh}`)
+        .expect(401);
+      expect(phone1ChildAfter.body.error.code).toBe('REFRESH_TOKEN_REVOKED');
+
+      const laptop1StillAlive = await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${laptop1Refresh}`)
+        .expect(200);
+      const laptop1NextRefresh = extractRefreshCookie(
+        laptop1StillAlive.headers['set-cookie'] as unknown as string[],
+      );
+
+      // Single-device logout: idempotent 204, audits session_id, does not revoke other device.
+      const phone2 = await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '198.51.100.143')
+        .send({ email: isoEmail, password: PASSWORD })
+        .expect(200);
+      const phone2Verified = await verifier.verify(phone2.body.accessToken);
+      const phone2Bearer = `Bearer ${phone2.body.accessToken}`;
+
+      // Unbound admin (merchant_id IS NULL) can list their live sessions.
+      const listedBefore = await request(sessionApp.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', phone2Bearer)
+        .expect(200);
+      expect(listedBefore.body.sessions).toHaveLength(2);
+
+      await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/logout')
+        .set('X-Forwarded-For', '198.51.100.143')
+        .set('Authorization', phone2Bearer)
+        .expect(204);
+      // Second logout with the same bearer token remains 204 No Content.
+      await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/logout')
+        .set('X-Forwarded-For', '198.51.100.143')
+        .set('Authorization', phone2Bearer)
+        .expect(204);
+
+      const singleLogoutEvents = await dataSource.query<
+        Array<{ kind: string; session_id: string }>
+      >(
+        `SELECT kind, session_id
+           FROM auth_event
+          WHERE subject_id = $1 AND kind = 'LOGOUT' AND session_id = $2`,
+        [targetAdminId, phone2Verified.sessionId],
+      );
+      expect(singleLogoutEvents).toEqual([
+        { kind: 'LOGOUT', session_id: phone2Verified.sessionId },
+      ]);
+
+      const sessionsAfterSingleLogout = await request(
+        sessionApp.getHttpServer(),
+      )
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', phone2Bearer)
+        .expect(401);
+      expect(sessionsAfterSingleLogout.body.error.code).toBe('UNAUTHENTICATED');
+
+      const laptopStillRefreshes = await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${laptop1NextRefresh}`)
+        .expect(200);
+      const laptopActiveRefresh = extractRefreshCookie(
+        laptopStillRefreshes.headers['set-cookie'] as unknown as string[],
+      );
+
+      // Logout-all (DELETE /api/v1/auth/sessions): clears cookie, marks LOGOUT, audits caller sessionId, blocks old JWT on /sessions.
+      const phone3 = await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '198.51.100.144')
+        .send({ email: isoEmail, password: PASSWORD })
+        .expect(200);
+      const phone3Verified = await verifier.verify(phone3.body.accessToken);
+      const phone3Refresh = extractRefreshCookie(
+        phone3.headers['set-cookie'] as unknown as string[],
+      );
+      const phone3Bearer = `Bearer ${phone3.body.accessToken}`;
+
+      const deleteAll = await request(sessionApp.getHttpServer())
+        .delete('/api/v1/auth/sessions')
+        .set('X-Forwarded-For', '198.51.100.144')
+        .set('Authorization', phone3Bearer)
+        .expect(204);
+      const clearedCookie = (
+        deleteAll.headers['set-cookie'] as unknown as string[]
+      )?.find((c) => c.startsWith('refresh_token='));
+      expect(clearedCookie).toBeDefined();
+      expect(clearedCookie).toContain('Path=/api/v1/auth');
+
+      const [phone3Row] = await dataSource.query<
+        Array<{ revoked_reason: string | null }>
+      >('SELECT revoked_reason FROM auth_session WHERE id = $1', [
+        phone3Verified.sessionId,
+      ]);
+      const laptopVerified = await verifier.verify(
+        laptopStillRefreshes.body.accessToken,
+      );
+      const [laptopRow] = await dataSource.query<
+        Array<{ revoked_reason: string | null }>
+      >('SELECT revoked_reason FROM auth_session WHERE id = $1', [
+        laptopVerified.sessionId,
+      ]);
+      expect(phone3Row.revoked_reason).toBe('LOGOUT');
+      expect(laptopRow.revoked_reason).toBe('LOGOUT');
+
+      const revokeAllEvents = await dataSource.query<
+        Array<{ kind: string; session_id: string }>
+      >(
+        `SELECT kind, session_id
+           FROM auth_event
+          WHERE subject_id = $1 AND kind = 'LOGOUT' AND session_id = $2`,
+        [targetAdminId, phone3Verified.sessionId],
+      );
+      expect(revokeAllEvents).toEqual([
+        { kind: 'LOGOUT', session_id: phone3Verified.sessionId },
+      ]);
+
+      const getAfterRevokeAll = await request(sessionApp.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', phone3Bearer)
+        .expect(401);
+      expect(getAfterRevokeAll.body.error.code).toBe('UNAUTHENTICATED');
+
+      const deleteAfterRevokeAll = await request(sessionApp.getHttpServer())
+        .delete('/api/v1/auth/sessions')
+        .set('Authorization', phone3Bearer)
+        .expect(401);
+      expect(deleteAfterRevokeAll.body.error.code).toBe('UNAUTHENTICATED');
+
+      await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${phone3Refresh}`)
+        .expect(401);
+      await request(sessionApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${laptopActiveRefresh}`)
+        .expect(401);
+    } finally {
+      await sessionApp.close();
+    }
+  }, 30_000);
+
+  it('BE-0307a: rejects expired refresh tokens with REFRESH_TOKEN_EXPIRED and rejects /sessions and /refresh when account is disabled', async () => {
+    const guardApp = await createAuthApp({
+      LOGIN_IP_LIMIT: '200',
+      TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
+    });
+    await guardApp.init();
+    try {
+      const verifier = guardApp.get<TokenVerifierPort>(TOKEN_VERIFIER);
+      const targetEmail = `guard-${randomUUID()}@shop.co.th`;
+      extraEmails.push(targetEmail);
+      const reg = await request(guardApp.getHttpServer())
+        .post('/api/v1/auth/register')
+        .set('X-Forwarded-For', '198.51.100.160')
+        .send({
+          email: targetEmail,
+          password: PASSWORD,
+          displayName: 'Guard Target',
+        })
+        .expect(201);
+      const targetAdminId: string = reg.body.adminId;
+      extraAdminIds.push(targetAdminId);
+
+      // Expired session refresh -> 401 REFRESH_TOKEN_EXPIRED
+      const expiredLogin = await request(guardApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '198.51.100.161')
+        .send({ email: targetEmail, password: PASSWORD })
+        .expect(200);
+      const expiredRefresh = extractRefreshCookie(
+        expiredLogin.headers['set-cookie'] as unknown as string[],
+      );
+      const expiredVerified = await verifier.verify(
+        expiredLogin.body.accessToken,
+      );
+      await dataSource.query(
+        `UPDATE auth_session
+            SET created_at = now() - interval '31 days',
+                expires_at = now() - interval '1 day'
+          WHERE id = $1`,
+        [expiredVerified.sessionId],
+      );
+
+      const expiredRes = await request(guardApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${expiredRefresh}`)
+        .expect(401);
+      expect(expiredRes.body.error.code).toBe('REFRESH_TOKEN_EXPIRED');
+
+      const expiredListRes = await request(guardApp.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', `Bearer ${expiredLogin.body.accessToken}`)
+        .expect(401);
+      expect(expiredListRes.body.error.code).toBe('UNAUTHENTICATED');
+
+      // Disabled account -> 401 UNAUTHENTICATED on /sessions and 401 REFRESH_TOKEN_REVOKED on /refresh
+      const activeLogin = await request(guardApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '198.51.100.162')
+        .send({ email: targetEmail, password: PASSWORD })
+        .expect(200);
+      const activeRefresh = extractRefreshCookie(
+        activeLogin.headers['set-cookie'] as unknown as string[],
+      );
+      const activeBearer = `Bearer ${activeLogin.body.accessToken}`;
+
+      await dataSource.query(
+        'UPDATE merchant_admin SET disabled_at = now() WHERE id = $1',
+        [targetAdminId],
+      );
+
+      const disabledSessions = await request(guardApp.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', activeBearer)
+        .expect(401);
+      expect(disabledSessions.body.error.code).toBe('UNAUTHENTICATED');
+
+      const disabledDeleteSessions = await request(guardApp.getHttpServer())
+        .delete('/api/v1/auth/sessions')
+        .set('Authorization', activeBearer)
+        .expect(401);
+      expect(disabledDeleteSessions.body.error.code).toBe('UNAUTHENTICATED');
+
+      const disabledRefresh = await request(guardApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${activeRefresh}`)
+        .expect(401);
+      expect(disabledRefresh.body.error.code).toBe('REFRESH_TOKEN_REVOKED');
+    } finally {
+      await guardApp.close();
     }
   }, 30_000);
 });

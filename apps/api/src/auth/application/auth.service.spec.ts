@@ -2,9 +2,12 @@ import {
   AccountLockedException,
   AuthUnavailableException,
   EmailTakenException,
+  InvalidAdminSessionException,
   InvalidCredentialsException,
   LoginRateLimitedException,
   MerchantRequiredException,
+  RefreshTokenExpiredException,
+  RefreshTokenInvalidException,
   RefreshTokenRevokedException,
   SessionCompromisedException,
 } from './exceptions/auth.exceptions';
@@ -18,7 +21,9 @@ import {
 import {
   AuthSessionStorePort,
   CreateSessionInput,
-  RotateSessionInput,
+  RevokeAllOptions,
+  RotateOrRejectInput,
+  RotateSessionOutcome,
 } from './ports/auth-session-store.port';
 import {
   LoginAttempt,
@@ -27,6 +32,7 @@ import {
 } from './ports/login-attempt-tracker.port';
 import { PasswordHasherPort } from './ports/password-hasher.port';
 import { TokenSignerPort } from './ports/token-signer.port';
+import { VerifiedToken } from './ports/token-verifier.port';
 import { Subject } from '../domain/subject';
 import { StoredSession } from './dto/stored-session.dto';
 
@@ -82,7 +88,20 @@ class FakeAuthSessionStore implements AuthSessionStorePort {
   readonly sessions = new Map<string, StoredSession>();
   readonly tokenToId = new Map<string, string>();
   readonly revokedFamilies: string[] = [];
-  readonly revokedAllFor: string[] = [];
+  readonly revokedCalls: Array<{
+    sessionId: string;
+    reason: string;
+    ipHash: Buffer | null;
+  }> = [];
+  readonly revokedAllCalls: Array<{
+    adminId: string;
+    reason: string;
+    platform: boolean;
+    options?: RevokeAllOptions;
+  }> = [];
+  rotateOrRejectCalls = 0;
+
+  constructor(private readonly accounts: FakeAdminAccountReader) {}
 
   async create(input: CreateSessionInput): Promise<void> {
     const session: StoredSession = {
@@ -104,27 +123,85 @@ class FakeAuthSessionStore implements AuthSessionStorePort {
     return id !== undefined ? this.sessions.get(id) ?? null : null;
   }
 
-  async rotate(
-    current: StoredSession,
-    input: RotateSessionInput,
-  ): Promise<void> {
+  async requireLiveSession(identity: VerifiedToken): Promise<void> {
+    const current = this.sessions.get(identity.sessionId);
+    if (
+      !current ||
+      current.revokedAt !== null ||
+      current.expiresAt.getTime() <= Date.now()
+    ) {
+      throw new InvalidAdminSessionException();
+    }
+    if (identity.subject.kind === 'MERCHANT_ADMIN') {
+      if (current.merchantAdminId !== identity.subject.id) {
+        throw new InvalidAdminSessionException();
+      }
+      const enabled = await this.accounts.findEnabledAdmin(identity.subject.id);
+      if (enabled === null) {
+        throw new InvalidAdminSessionException();
+      }
+      const tokenMerchantId = identity.subject.merchantId ?? null;
+      if (tokenMerchantId !== null && enabled.merchantId !== tokenMerchantId) {
+        throw new InvalidAdminSessionException();
+      }
+      return;
+    }
+    throw new InvalidAdminSessionException();
+  }
+
+  async rotateOrReject(
+    input: RotateOrRejectInput,
+  ): Promise<RotateSessionOutcome> {
+    this.rotateOrRejectCalls += 1;
+    const current = this.sessions.get(input.sessionId);
+    if (!current) {
+      return { outcome: 'revoked' };
+    }
+    if (current.usedAt !== null) {
+      const revokedCount = await this.revokeFamily(current.familyId);
+      return {
+        outcome: 'compromised',
+        familyId: current.familyId,
+        revokedCount,
+      };
+    }
+    if (current.revokedAt !== null) {
+      return { outcome: 'revoked' };
+    }
+    if (current.expiresAt.getTime() <= Date.now()) {
+      return { outcome: 'expired' };
+    }
+    if (!current.merchantAdminId) {
+      return { outcome: 'revoked' };
+    }
+
+    const enabled = await this.accounts.findEnabledAdmin(
+      current.merchantAdminId,
+    );
+    if (enabled === null) {
+      await this.revokeAllForAdmin(current.merchantAdminId, 'ADMIN_REVOKED');
+      return { outcome: 'revoked' };
+    }
+
+    const now = new Date();
     this.sessions.set(current.id, {
       ...current,
-      usedAt: new Date(),
-      revokedAt: new Date(),
+      usedAt: now,
+      revokedAt: now,
     });
     const next: StoredSession = {
       id: input.nextSessionId,
       subjectKind: current.subjectKind,
       merchantAdminId: current.merchantAdminId,
       familyId: current.familyId,
-      createdAt: new Date(),
+      createdAt: now,
       expiresAt: input.expiresAt,
       usedAt: null,
       revokedAt: null,
     };
     this.sessions.set(next.id, next);
-    this.tokenToId.set(input.refreshToken, next.id);
+    this.tokenToId.set(input.nextRefreshToken, next.id);
+    return { outcome: 'rotated', merchantId: enabled.merchantId };
   }
 
   async revokeFamily(familyId: string): Promise<number> {
@@ -139,13 +216,23 @@ class FakeAuthSessionStore implements AuthSessionStorePort {
     return count;
   }
 
-  async revoke(sessionId: string): Promise<void> {
+  async revoke(
+    sessionId: string,
+    reason: string,
+    ipHash: Buffer | null = null,
+  ): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (!session || session.revokedAt !== null) return;
     this.sessions.set(sessionId, { ...session, revokedAt: new Date() });
+    this.revokedCalls.push({ sessionId, reason, ipHash });
   }
 
-  async revokeAllForAdmin(adminId: string): Promise<number> {
+  async revokeAllForAdmin(
+    adminId: string,
+    reason: string,
+    platform = false,
+    options?: RevokeAllOptions,
+  ): Promise<number> {
     let count = 0;
     for (const [id, session] of this.sessions) {
       if (session.merchantAdminId === adminId && session.revokedAt === null) {
@@ -153,7 +240,7 @@ class FakeAuthSessionStore implements AuthSessionStorePort {
         count += 1;
       }
     }
-    this.revokedAllFor.push(adminId);
+    this.revokedAllCalls.push({ adminId, reason, platform, options });
     return count;
   }
 
@@ -218,7 +305,7 @@ class FakeTokenSigner implements TokenSignerPort {
 
 function buildService() {
   const accounts = new FakeAdminAccountReader();
-  const sessions = new FakeAuthSessionStore();
+  const sessions = new FakeAuthSessionStore(accounts);
   const attempts = new FakeLoginAttemptTracker(sessions, accounts);
   const hasher = new FakePasswordHasher();
   const signer = new FakeTokenSigner();
@@ -484,5 +571,142 @@ describe('AuthService', () => {
       'ต้องสร้างร้านค้าก่อนใช้งานคำสั่งนี้',
     );
     expect(new MerchantRequiredException('custom').message).toBe('custom');
+  });
+
+  it('signs before rotating so a signing outage leaves the refresh token valid for retry', async () => {
+    const { service, accounts, sessions, signer } = buildService();
+    seedAdmin(accounts);
+
+    const login = await service.login('owner@shop.co.th', PASSWORD, CTX);
+    const signSpy = jest
+      .spyOn(signer, 'sign')
+      .mockRejectedValueOnce(new Error('vault transit unreachable'));
+
+    await expect(
+      service.refresh(login.refreshToken, IP),
+    ).rejects.toBeInstanceOf(AuthUnavailableException);
+    expect(sessions.rotateOrRejectCalls).toBe(0);
+
+    const stored = await sessions.findByToken(login.refreshToken);
+    expect(stored?.usedAt).toBeNull();
+    expect(stored?.revokedAt).toBeNull();
+
+    signSpy.mockRestore();
+    const retried = await service.refresh(login.refreshToken, IP);
+    expect(retried.subject.id).toBe('adm_1');
+    expect(retried.refreshToken).not.toBe(login.refreshToken);
+    expect(sessions.rotateOrRejectCalls).toBe(1);
+  });
+
+  it('re-signs once if merchantId changes concurrently between pre-read and rotation', async () => {
+    const { service, accounts, sessions, signer } = buildService();
+    const reg = await service.register(
+      { email: 'race@shop.co.th', password: PASSWORD, displayName: 'Race' },
+      { ipHash: IP },
+    );
+    const login = await service.login('race@shop.co.th', PASSWORD, CTX);
+
+    const origRotate = sessions.rotateOrReject.bind(sessions);
+    jest
+      .spyOn(sessions, 'rotateOrReject')
+      .mockImplementationOnce(async (input) => {
+        accounts.accounts.set('race@shop.co.th', {
+          id: reg.adminId,
+          merchantId: 'mch_raced',
+          passwordHash: `hashed:${PASSWORD}`,
+          disabledAt: null,
+          merchantStatus: 'PENDING',
+        });
+        return origRotate(input);
+      });
+    const signSpy = jest.spyOn(signer, 'sign');
+
+    const refreshed = await service.refresh(login.refreshToken, IP);
+    expect(refreshed.subject.merchantId).toBe('mch_raced');
+    expect(signSpy).toHaveBeenCalledTimes(2);
+    expect(signSpy).toHaveBeenLastCalledWith(
+      { kind: 'MERCHANT_ADMIN', id: reg.adminId, merchantId: 'mch_raced' },
+      expect.any(String),
+      ACCESS_TOKEN_TTL_SECONDS,
+    );
+  });
+
+  it('maps unknown and expired refresh tokens to their domain exceptions', async () => {
+    const { service, accounts, sessions } = buildService();
+    seedAdmin(accounts);
+
+    await expect(
+      service.refresh('missing-refresh-token', IP),
+    ).rejects.toBeInstanceOf(RefreshTokenInvalidException);
+
+    const login = await service.login('owner@shop.co.th', PASSWORD, CTX);
+    const current = await sessions.findByToken(login.refreshToken);
+    if (!current) throw new Error('Expected stored session');
+    sessions.sessions.set(current.id, {
+      ...current,
+      expiresAt: new Date(Date.now() - 1_000),
+    });
+
+    await expect(
+      service.refresh(login.refreshToken, IP),
+    ).rejects.toBeInstanceOf(RefreshTokenExpiredException);
+  });
+
+  it('propagates LOGOUT reason, initiating sessionId, and ipHash on logout and revokeAllFor, and rejects revoked/disabled callers on listSessions and revokeAllFor', async () => {
+    const { service, accounts, sessions } = buildService();
+    seedAdmin(accounts);
+
+    const first = await service.login('owner@shop.co.th', PASSWORD, CTX);
+    const second = await service.login('owner@shop.co.th', PASSWORD, CTX);
+    const firstSessionId = first.accessToken.split(':').at(-1);
+    const secondSessionId = second.accessToken.split(':').at(-1);
+    if (!firstSessionId || !secondSessionId) {
+      throw new Error('Expected session IDs');
+    }
+
+    await service.logout(firstSessionId, IP);
+    await service.logout(firstSessionId, IP);
+    expect(sessions.revokedCalls).toEqual([
+      { sessionId: firstSessionId, reason: 'LOGOUT', ipHash: IP },
+    ]);
+
+    await expect(
+      service.listSessions('adm_1', firstSessionId, false),
+    ).rejects.toBeInstanceOf(InvalidAdminSessionException);
+
+    const listed = await service.listSessions('adm_1', secondSessionId, false);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.sessionId).toBe(secondSessionId);
+
+    const secondIdentity: VerifiedToken = {
+      subject: second.subject,
+      sessionId: secondSessionId,
+    };
+    const count = await service.revokeAllFor('adm_1', 'LOGOUT', false, {
+      initiatingSessionId: secondSessionId,
+      ipHash: IP,
+      callerIdentity: secondIdentity,
+    });
+    expect(count).toBe(1);
+    expect(sessions.revokedAllCalls).toEqual([
+      {
+        adminId: 'adm_1',
+        reason: 'LOGOUT',
+        platform: false,
+        options: {
+          initiatingSessionId: secondSessionId,
+          ipHash: IP,
+          callerIdentity: secondIdentity,
+        },
+      },
+    ]);
+
+    await expect(
+      service.revokeAllFor('adm_1', 'LOGOUT', false, {
+        initiatingSessionId: secondSessionId,
+        ipHash: IP,
+        callerIdentity: secondIdentity,
+      }),
+    ).rejects.toBeInstanceOf(InvalidAdminSessionException);
   });
 });

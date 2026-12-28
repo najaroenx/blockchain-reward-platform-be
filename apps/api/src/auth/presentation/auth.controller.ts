@@ -308,6 +308,9 @@ export class AuthController {
   }
 
   @Post('refresh')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Header('Pragma', 'no-cache')
   async refresh(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
@@ -320,7 +323,7 @@ export class AuthController {
       refreshToken,
       ipHash(request),
     );
-    setRefreshCookie(response, result.refreshToken);
+    setRefreshCookie(response, result.refreshToken, REFRESH_TTL_SECONDS * 1000);
     return toRefreshResponse(result);
   }
 
@@ -329,9 +332,10 @@ export class AuthController {
   @UseGuards(BearerAuthGuard)
   async logout(
     @CurrentAuthContext() auth: VerifiedToken,
+    @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
-    await this.authService.logout(auth.sessionId);
+    await this.authService.logout(auth.sessionId, ipHash(request));
     response.clearCookie(REFRESH_COOKIE, { path: COOKIE_PATH });
   }
 
@@ -344,6 +348,7 @@ export class AuthController {
       auth.subject.id,
       auth.sessionId,
       auth.subject.kind === 'PLATFORM_ADMIN',
+      auth,
     );
     return toSessionsResponse(summaries);
   }
@@ -353,11 +358,19 @@ export class AuthController {
   @UseGuards(BearerAuthGuard)
   async revokeAllSessions(
     @CurrentAuthContext() auth: VerifiedToken,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
     await this.authService.revokeAllFor(
       auth.subject.id,
-      'ADMIN_REVOKED',
+      'LOGOUT',
       auth.subject.kind === 'PLATFORM_ADMIN',
+      {
+        initiatingSessionId: auth.sessionId,
+        ipHash: ipHash(request),
+        callerIdentity: auth,
+      },
     );
+    response.clearCookie(REFRESH_COOKIE, { path: COOKIE_PATH });
   }
 }
