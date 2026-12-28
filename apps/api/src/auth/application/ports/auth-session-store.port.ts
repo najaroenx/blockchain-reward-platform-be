@@ -1,9 +1,20 @@
+import { Subject } from '../../domain/subject';
 import { StoredSession } from '../dto/stored-session.dto';
 import { VerifiedToken } from './token-verifier.port';
 
 export interface CreateSessionInput {
   readonly sessionId: string;
   readonly adminId: string;
+  readonly familyId: string;
+  readonly refreshToken: string;
+  readonly expiresAt: Date;
+  readonly userAgentHash: Buffer | null;
+  readonly ipHash: Buffer | null;
+}
+
+export interface CreateCustomerSessionInput {
+  readonly sessionId: string;
+  readonly customerId: string;
   readonly familyId: string;
   readonly refreshToken: string;
   readonly expiresAt: Date;
@@ -27,7 +38,12 @@ export interface RotateOrRejectInput {
 }
 
 export type RotateSessionOutcome =
-  | { readonly outcome: 'rotated'; readonly merchantId: string | null }
+  | {
+      readonly outcome: 'rotated';
+      readonly subjectKind: 'MERCHANT_ADMIN' | 'CUSTOMER';
+      readonly subjectId: string;
+      readonly merchantId: string | null;
+    }
   | {
       readonly outcome: 'compromised';
       readonly familyId: string;
@@ -45,6 +61,11 @@ export interface RevokeAllOptions {
 }
 
 export interface AuthSessionStorePort {
+  createCustomerSession(
+    input: CreateCustomerSessionInput,
+    transactionManager?: unknown,
+  ): Promise<boolean>;
+
   findByToken(refreshToken: string): Promise<StoredSession | null>;
 
   requireLiveSession(identity: VerifiedToken): Promise<void>;
@@ -66,15 +87,11 @@ export interface AuthSessionStorePort {
     ipHash?: Buffer | null,
   ): Promise<void>;
 
-  revokeAllForAdmin(
-    adminId: string,
+  revokeAllForSubject(
+    subject: Subject,
     reason: string,
-    platform?: boolean,
     options?: RevokeAllOptions,
   ): Promise<number>;
 
-  listLiveForAdmin(
-    adminId: string,
-    platform?: boolean,
-  ): Promise<readonly StoredSession[]>;
+  listLiveForSubject(subject: Subject): Promise<readonly StoredSession[]>;
 }

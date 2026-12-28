@@ -25,6 +25,12 @@ import {
   SessionCompromisedException,
 } from './application/exceptions/auth.exceptions';
 import {
+  CUSTOMER_SESSION_ISSUER,
+  CustomerSessionIssuerPort,
+  IssueCustomerSessionInput,
+  IssuedCustomerSession,
+} from './application/ports/customer-session-issuer.port';
+import {
   TOKEN_SIGNER,
   TokenSignerPort,
 } from './application/ports/token-signer.port';
@@ -42,9 +48,27 @@ import { AdminSessionAuthorizer } from './infrastructure/admin-session-authorize
 import { RolesGuard } from './presentation/guards/roles.guard';
 import { AuthController } from './presentation/auth.controller';
 import { BearerAuthGuard } from './presentation/guards/bearer-auth.guard';
+import {
+  COOKIE_PATH,
+  REFRESH_COOKIE,
+  clearRefreshCookie,
+  setRefreshCookie,
+} from './presentation/refresh-cookie.util';
 
-export { PUBLIC_JWKS };
-export type { PublicJwk };
+export {
+  COOKIE_PATH,
+  CUSTOMER_SESSION_ISSUER,
+  PUBLIC_JWKS,
+  REFRESH_COOKIE,
+  clearRefreshCookie,
+  setRefreshCookie,
+};
+export type {
+  CustomerSessionIssuerPort,
+  IssueCustomerSessionInput,
+  IssuedCustomerSession,
+  PublicJwk,
+};
 
 registerException(InvalidAdminSessionException, 401, 'UNAUTHENTICATED');
 registerException(RoleForbiddenException, 403, 'FORBIDDEN');
@@ -73,6 +97,7 @@ registerException(SessionCompromisedException, 401, 'SESSION_COMPROMISED');
   exports: [
     TOKEN_VERIFIER,
     PUBLIC_JWKS,
+    CUSTOMER_SESSION_ISSUER,
     BearerAuthGuard,
     RolesGuard,
     AdminSessionAuthorizer,
@@ -112,6 +137,10 @@ registerException(SessionCompromisedException, 401, 'SESSION_COMPROMISED');
         TOKEN_SIGNER,
         ConfigService,
       ],
+    },
+    {
+      provide: CUSTOMER_SESSION_ISSUER,
+      useExisting: AuthService,
     },
   ],
 })

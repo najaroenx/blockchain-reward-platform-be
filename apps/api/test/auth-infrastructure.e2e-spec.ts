@@ -273,7 +273,7 @@ describe('Auth infrastructure (e2e)', () => {
 
     await service.logout(firstSessionId, logoutCtx.ipHash);
     await service.logout(firstSessionId, logoutCtx.ipHash);
-    await service.revokeAllFor(adminId, 'LOGOUT', false, {
+    await service.revokeAllFor(second.subject, 'LOGOUT', {
       initiatingSessionId: secondSessionId,
       ipHash: logoutCtx.ipHash,
     });

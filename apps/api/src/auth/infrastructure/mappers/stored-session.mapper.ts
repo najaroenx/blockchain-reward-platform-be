@@ -7,6 +7,8 @@ export function toStoredSession(row: AuthSessionEntity): StoredSession {
     id: row.id,
     subjectKind: row.subjectKind as SubjectKind,
     merchantAdminId: row.merchantAdminId,
+    customerId: row.customerId,
+    platformAdminId: row.platformAdminId,
     familyId: row.familyId,
     createdAt: row.createdAt,
     expiresAt: row.expiresAt,

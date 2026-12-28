@@ -60,10 +60,21 @@ import {
 } from './dto/sessions-response.dto';
 import { BearerAuthGuard } from './guards/bearer-auth.guard';
 import { clientIp, ipHash } from './ip-hash.util';
+import {
+  COOKIE_PATH,
+  REFRESH_COOKIE,
+  clearRefreshCookie,
+  setRefreshCookie,
+} from './refresh-cookie.util';
 import { VerifiedToken } from '../application/ports/token-verifier.port';
 
-const REFRESH_COOKIE = 'refresh_token';
-export const COOKIE_PATH = '/api/v1/auth';
+export {
+  COOKIE_PATH,
+  REFRESH_COOKIE,
+  clearRefreshCookie,
+  setRefreshCookie,
+} from './refresh-cookie.util';
+
 const REGISTER_WINDOW_MS = 60_000;
 const REGISTER_MAX_PEERS = 4_096;
 
@@ -88,20 +99,6 @@ const retryAfterHeader = {
     schema: { type: 'integer', minimum: 1 },
   },
 };
-
-function setRefreshCookie(
-  response: Response,
-  token: string,
-  maxAge?: number,
-): void {
-  response.cookie(REFRESH_COOKIE, token, {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'strict',
-    path: COOKIE_PATH,
-    maxAge,
-  });
-}
 
 @Controller('api/v1/auth')
 export class AuthController {
@@ -336,7 +333,7 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
     await this.authService.logout(auth.sessionId, ipHash(request));
-    response.clearCookie(REFRESH_COOKIE, { path: COOKIE_PATH });
+    clearRefreshCookie(response);
   }
 
   @Get('sessions')
@@ -345,9 +342,8 @@ export class AuthController {
     @CurrentAuthContext() auth: VerifiedToken,
   ): Promise<SessionsResponseDto> {
     const summaries = await this.authService.listSessions(
-      auth.subject.id,
+      auth.subject,
       auth.sessionId,
-      auth.subject.kind === 'PLATFORM_ADMIN',
       auth,
     );
     return toSessionsResponse(summaries);
@@ -361,16 +357,11 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
-    await this.authService.revokeAllFor(
-      auth.subject.id,
-      'LOGOUT',
-      auth.subject.kind === 'PLATFORM_ADMIN',
-      {
-        initiatingSessionId: auth.sessionId,
-        ipHash: ipHash(request),
-        callerIdentity: auth,
-      },
-    );
-    response.clearCookie(REFRESH_COOKIE, { path: COOKIE_PATH });
+    await this.authService.revokeAllFor(auth.subject, 'LOGOUT', {
+      initiatingSessionId: auth.sessionId,
+      ipHash: ipHash(request),
+      callerIdentity: auth,
+    });
+    clearRefreshCookie(response);
   }
 }

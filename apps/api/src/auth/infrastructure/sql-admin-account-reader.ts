@@ -5,6 +5,7 @@ import {
   AdminAccount,
   AdminAccountReaderPort,
   EnabledAdmin,
+  EnabledCustomer,
   PlatformAccount,
   RegisterAdminRecord,
 } from '../application/ports/admin-account-reader.port';
@@ -79,6 +80,25 @@ export class SqlAdminAccountReader implements AdminAccountReaderPort {
     const row = rows[0];
     if (!row) return null;
     return { id: row.id, merchantId: row.merchant_id ?? null };
+  }
+
+  async findEnabledCustomer(
+    customerId: string,
+    transactionManager?: unknown,
+  ): Promise<EnabledCustomer | null> {
+    const runner =
+      (transactionManager as EntityManager | undefined) ?? this.dataSource;
+    const rows: Array<{ id: string }> = await runner.query(
+      `SELECT id
+         FROM customer
+        WHERE id = $1
+          AND disabled_at IS NULL
+          AND status NOT IN ('SUSPENDED', 'CLOSED')`,
+      [customerId],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return { id: row.id };
   }
 
   async registerAdmin(input: RegisterAdminRecord): Promise<boolean> {

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -12,6 +12,10 @@ import {
   MerchantRequiredException,
 } from '../src/auth/application/exceptions/auth.exceptions';
 import {
+  CUSTOMER_SESSION_ISSUER,
+  CustomerSessionIssuerPort,
+} from '../src/auth/auth.module';
+import {
   TOKEN_VERIFIER,
   TokenVerifierPort,
 } from '../src/auth/application/ports/token-verifier.port';
@@ -19,6 +23,11 @@ import { AppModule } from './../src/app.module';
 import { formatThaiDate } from '../src/coupon-types/coupon-type.dto';
 
 const PASSWORD = 'correct-horse-battery-staple';
+const fallbackSigningKey = generateKeyPairSync('ec', {
+  namedCurve: 'P-256',
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  publicKeyEncoding: { type: 'spki', format: 'pem' },
+});
 
 function shortId(prefix: string): string {
   return `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
@@ -42,6 +51,9 @@ function extractRefreshCookie(setCookieHeader: string[] | undefined): string {
 async function createAuthApp(overrides: NodeJS.ProcessEnv = {}) {
   const env = jest.replaceProperty(process, 'env', {
     ...process.env,
+    AUTH_SIGNING_PRIVATE_KEY_PEM:
+      process.env.AUTH_SIGNING_PRIVATE_KEY_PEM ??
+      (process.env.AUTH_VAULT_ADDR ? undefined : fallbackSigningKey.privateKey),
     COUPON_JWT_PUBLIC_KEY_FILE: undefined,
     COUPON_JWT_ISSUER: undefined,
     COUPON_JWT_AUDIENCE: undefined,
@@ -71,6 +83,9 @@ describe('Auth (e2e)', () => {
   const extraAdminIds: string[] = [];
   const extraMerchantIds: string[] = [];
   const extraScopes: string[] = [];
+  const extraCustomerIds: string[] = [];
+  const extraChallengeIds: string[] = [];
+  const extraPlatformAdminIds: string[] = [];
 
   beforeAll(async () => {
     app = await createAuthApp();
@@ -131,6 +146,44 @@ describe('Auth (e2e)', () => {
       'DELETE FROM login_attempt WHERE identifier_hash = ANY($1)',
       [identifiers],
     );
+    if (extraCustomerIds.length > 0) {
+      await dataSource.query(
+        'DELETE FROM auth_event WHERE subject_id = ANY($1::text[])',
+        [extraCustomerIds],
+      );
+      await dataSource.query(
+        'DELETE FROM auth_session WHERE customer_id = ANY($1::text[]) AND parent_id IS NOT NULL',
+        [extraCustomerIds],
+      );
+      await dataSource.query(
+        'DELETE FROM auth_session WHERE customer_id = ANY($1::text[])',
+        [extraCustomerIds],
+      );
+      await dataSource.query(
+        'DELETE FROM customer WHERE id = ANY($1::text[])',
+        [extraCustomerIds],
+      );
+    }
+    if (extraChallengeIds.length > 0) {
+      await dataSource.query(
+        'DELETE FROM otp_challenge WHERE id = ANY($1::text[])',
+        [extraChallengeIds],
+      );
+    }
+    if (extraPlatformAdminIds.length > 0) {
+      await dataSource.query(
+        'DELETE FROM auth_event WHERE subject_id = ANY($1::text[])',
+        [extraPlatformAdminIds],
+      );
+      await dataSource.query(
+        'DELETE FROM auth_session WHERE platform_admin_id = ANY($1::text[])',
+        [extraPlatformAdminIds],
+      );
+      await dataSource.query(
+        'DELETE FROM platform_admin WHERE id = ANY($1::text[])',
+        [extraPlatformAdminIds],
+      );
+    }
     await dataSource.query(
       'DELETE FROM auth_event WHERE subject_id = ANY($1::text[])',
       [allAdminIds],
@@ -410,6 +463,10 @@ describe('Auth (e2e)', () => {
   });
 
   it('admits only the remaining peer budget under concurrent requests', async () => {
+    await dataSource.query(
+      'DELETE FROM login_attempt WHERE identifier_hash = ANY($1)',
+      [[unknownEmail, lockedEmail].map(identifierHash)],
+    );
     const [{ ipHash }] = await dataSource.query(
       `SELECT ip_hash AS "ipHash" FROM login_attempt
        WHERE identifier_hash = $1 AND succeeded LIMIT 1`,
@@ -1205,6 +1262,236 @@ describe('Auth (e2e)', () => {
       expect(disabledRefresh.body.error.code).toBe('REFRESH_TOKEN_REVOKED');
     } finally {
       await guardApp.close();
+    }
+  }, 30_000);
+
+  it('BE-0392: issues CUSTOMER sessions via CUSTOMER_SESSION_ISSUER, enforces per-customer isolation, rotates and detects reuse, rejects CUSTOMER on deposits (403), revokes SUSPENDED/disabled customers, and rejects PLATFORM_ADMIN refresh with 401 REFRESH_TOKEN_INVALID', async () => {
+    const customerApp = await createAuthApp({
+      LOGIN_IP_LIMIT: '200',
+      TRUSTED_PROXY_ADDRESSES: '127.0.0.1',
+    });
+    await customerApp.init();
+    try {
+      const issuer = customerApp.get<CustomerSessionIssuerPort>(
+        CUSTOMER_SESSION_ISSUER,
+      );
+
+      const createCustomerFixture = async () => {
+        const challengeId = shortId('ch');
+        const customerId = shortId('cus');
+        const digits = (
+          (BigInt('0x' + randomUUID().replace(/-/g, '').slice(0, 12)) %
+            900_000_000n) +
+          100_000_000n
+        ).toString();
+        const phone = `+66${digits}`;
+        const now = new Date();
+        const expiresAt = new Date(now.getTime() + 5 * 60_000);
+        const codeHash = identifierHash(`${challengeId}:123456`);
+        const telHash = createHash('sha256').update(phone).digest();
+
+        await dataSource.query(
+          `INSERT INTO otp_challenge
+             (id, phone_e164, code_hash, pepper_ref, status, attempts, created_at, expires_at, verified_at)
+           VALUES ($1, $2, $3, 'kms://otp-pepper/v1', 'VERIFIED', 1, $4, $5, $4)`,
+          [challengeId, phone, codeHash, now, expiresAt],
+        );
+        extraChallengeIds.push(challengeId);
+
+        await dataSource.query(
+          `INSERT INTO customer
+             (id, phone_e164, status, phone_verified_at, verified_challenge_id, tel_hash)
+           VALUES ($1, $2, 'ACTIVE', $3, $4, $5)`,
+          [customerId, phone, now, challengeId, telHash],
+        );
+        extraCustomerIds.push(customerId);
+        return customerId;
+      };
+
+      const customerA = await createCustomerFixture();
+      const customerB = await createCustomerFixture();
+      const customerIp = createHash('sha256').update('198.51.100.200').digest();
+
+      const phoneA = await issuer.issueCustomerSession({
+        customerId: customerA,
+        ipHash: customerIp,
+      });
+      const laptopA = await issuer.issueCustomerSession({
+        customerId: customerA,
+        ipHash: customerIp,
+      });
+      const deviceB = await issuer.issueCustomerSession({
+        customerId: customerB,
+        ipHash: customerIp,
+      });
+
+      // Customer A GET /api/v1/auth/sessions returns only Customer A's 2 sessions with safe fields only.
+      const listA = await request(customerApp.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', `Bearer ${phoneA.accessToken}`)
+        .expect(200);
+      expect(listA.body.sessions).toHaveLength(2);
+      expect(
+        listA.body.sessions
+          .map((s: { sessionId: string }) => s.sessionId)
+          .sort(),
+      ).toEqual([phoneA.sessionId, laptopA.sessionId].sort());
+      for (const summary of listA.body.sessions as Array<
+        Record<string, unknown>
+      >) {
+        expect(Object.keys(summary).sort()).toEqual([
+          'createdAt',
+          'current',
+          'expiresAt',
+          'sessionId',
+        ]);
+        expect(summary.sessionId).not.toBe(deviceB.sessionId);
+      }
+
+      // Customer A POST /api/v1/auth/refresh returns 200, new CUSTOMER JWT without merchantId, and rotated cookie.
+      const refreshA = await request(customerApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${phoneA.refreshToken}`)
+        .expect(200);
+      const rotatedPhoneARefresh = extractRefreshCookie(
+        refreshA.headers['set-cookie'] as unknown as string[],
+      );
+      expect(rotatedPhoneARefresh).not.toBe(phoneA.refreshToken);
+      const decodedPayload = JSON.parse(
+        Buffer.from(
+          (refreshA.body.accessToken as string).split('.')[1],
+          'base64url',
+        ).toString('utf8'),
+      ) as Record<string, unknown>;
+      expect(decodedPayload.kind).toBe('CUSTOMER');
+      expect(decodedPayload.sub).toBe(customerA);
+      expect('merchantId' in decodedPayload).toBe(false);
+
+      // Reusing Customer A's old refresh token returns 401 SESSION_COMPROMISED and revokes that family while laptopA stays live.
+      const reuseA = await request(customerApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${phoneA.refreshToken}`)
+        .expect(401);
+      expect(reuseA.body.error.code).toBe('SESSION_COMPROMISED');
+
+      const childRevoked = await request(customerApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${rotatedPhoneARefresh}`)
+        .expect(401);
+      expect(childRevoked.body.error.code).toBe('REFRESH_TOKEN_REVOKED');
+
+      const laptopRefreshed = await request(customerApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${laptopA.refreshToken}`)
+        .expect(200);
+      const laptopActiveBearer = `Bearer ${laptopRefreshed.body.accessToken}`;
+      const laptopActiveRefresh = extractRefreshCookie(
+        laptopRefreshed.headers['set-cookie'] as unknown as string[],
+      );
+
+      // Customer A calling POST /api/v1/deposits returns 403 FORBIDDEN.
+      const forbiddenDeposit = await request(customerApp.getHttpServer())
+        .post('/api/v1/deposits')
+        .set('Authorization', laptopActiveBearer)
+        .set('Idempotency-Key', randomUUID())
+        .send({ merchantId, amount: '100.00' })
+        .expect(403);
+      expect(forbiddenDeposit.body.error.code).toBe('FORBIDDEN');
+
+      // Customer A DELETE /api/v1/auth/sessions returns 204, clears cookie, revokes Customer A while Customer B still refreshes 200.
+      const deleteA = await request(customerApp.getHttpServer())
+        .delete('/api/v1/auth/sessions')
+        .set('Authorization', laptopActiveBearer)
+        .expect(204);
+      const clearedCookie = (
+        deleteA.headers['set-cookie'] as unknown as string[]
+      )?.find((c) => c.startsWith('refresh_token='));
+      expect(clearedCookie).toBeDefined();
+      expect(clearedCookie).toContain('Path=/api/v1/auth');
+
+      await request(customerApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${laptopActiveRefresh}`)
+        .expect(401);
+
+      const refreshB = await request(customerApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${deviceB.refreshToken}`)
+        .expect(200);
+      const rotatedBRefresh = extractRefreshCookie(
+        refreshB.headers['set-cookie'] as unknown as string[],
+      );
+      const rotatedBBearer = `Bearer ${refreshB.body.accessToken}`;
+
+      // Setting Customer B status = 'SUSPENDED' rejects /sessions (401) and /refresh (401 REFRESH_TOKEN_REVOKED).
+      await dataSource.query(
+        "UPDATE customer SET status = 'SUSPENDED' WHERE id = $1",
+        [customerB],
+      );
+      await request(customerApp.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', rotatedBBearer)
+        .expect(401);
+      const suspendedRefresh = await request(customerApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${rotatedBRefresh}`)
+        .expect(401);
+      expect(suspendedRefresh.body.error.code).toBe('REFRESH_TOKEN_REVOKED');
+
+      // Re-activate Customer B, issue a fresh session, then set disabled_at = now() -> 401 on /sessions and 401 REFRESH_TOKEN_REVOKED on /refresh.
+      await dataSource.query(
+        "UPDATE customer SET status = 'ACTIVE' WHERE id = $1",
+        [customerB],
+      );
+      const freshB = await issuer.issueCustomerSession({
+        customerId: customerB,
+        ipHash: customerIp,
+      });
+      await dataSource.query(
+        'UPDATE customer SET disabled_at = now() WHERE id = $1',
+        [customerB],
+      );
+      await request(customerApp.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', `Bearer ${freshB.accessToken}`)
+        .expect(401);
+      const disabledCustomerRefresh = await request(customerApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${freshB.refreshToken}`)
+        .expect(401);
+      expect(disabledCustomerRefresh.body.error.code).toBe(
+        'REFRESH_TOKEN_REVOKED',
+      );
+
+      // Presenting a PLATFORM_ADMIN session's token to POST /api/v1/auth/refresh returns 401 REFRESH_TOKEN_INVALID (never 500).
+      const platformAdminId = shortId('plat');
+      const platformUsername = `plat.${randomUUID().slice(0, 8)}`;
+      const platformRawToken = `plat_tok_${randomUUID()}`;
+      const hasher = new Argon2PasswordHasher();
+      await dataSource.query(
+        'INSERT INTO platform_admin (id, username, password_hash) VALUES ($1, $2, $3)',
+        [platformAdminId, platformUsername, await hasher.hash(PASSWORD)],
+      );
+      extraPlatformAdminIds.push(platformAdminId);
+      await dataSource.query(
+        `INSERT INTO auth_session
+           (id, subject_kind, platform_admin_id, family_id, refresh_token_hash, expires_at)
+         VALUES ($1, 'PLATFORM_ADMIN', $2, $3, $4, now() + interval '1 hour')`,
+        [
+          shortId('ses'),
+          platformAdminId,
+          shortId('fam'),
+          identifierHash(platformRawToken),
+        ],
+      );
+
+      const platformRefreshRes = await request(customerApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${platformRawToken}`)
+        .expect(401);
+      expect(platformRefreshRes.body.error.code).toBe('REFRESH_TOKEN_INVALID');
+    } finally {
+      await customerApp.close();
     }
   }, 30_000);
 });

@@ -8,6 +8,7 @@ import { SessionSummary } from './dto/session-summary.dto';
 import {
   AuthUnavailableException,
   EmailTakenException,
+  InvalidAdminSessionException,
   InvalidCredentialsException,
   RefreshTokenExpiredException,
   RefreshTokenInvalidException,
@@ -16,13 +17,17 @@ import {
 } from './exceptions/auth.exceptions';
 import {
   AdminAccountReaderPort,
-  EnabledAdmin,
   PlatformAccount,
 } from './ports/admin-account-reader.port';
 import {
   AuthSessionStorePort,
   RevokeAllOptions,
 } from './ports/auth-session-store.port';
+import {
+  CustomerSessionIssuerPort,
+  IssueCustomerSessionInput,
+  IssuedCustomerSession,
+} from './ports/customer-session-issuer.port';
 import { LoginAttemptTrackerPort } from './ports/login-attempt-tracker.port';
 import { PasswordHasherPort } from './ports/password-hasher.port';
 import { TokenSignerPort } from './ports/token-signer.port';
@@ -52,7 +57,7 @@ export interface LoginContext {
  * Plain class, no Nest/TypeORM, ported from legacy-python's AuthService.
  * Wiring (which port implementations to inject) is the module's job.
  */
-export class AuthService {
+export class AuthService implements CustomerSessionIssuerPort {
   constructor(
     private readonly accounts: AdminAccountReaderPort,
     private readonly sessions: AuthSessionStorePort,
@@ -209,6 +214,64 @@ export class AuthService {
     }
   }
 
+  async issueCustomerSession(
+    input: IssueCustomerSessionInput,
+    transactionManager?: unknown,
+  ): Promise<IssuedCustomerSession> {
+    const enabled = await this.accounts.findEnabledCustomer(
+      input.customerId,
+      transactionManager,
+    );
+    if (!enabled) {
+      throw new InvalidAdminSessionException();
+    }
+
+    const subject: Subject = {
+      kind: ActorKind.CUSTOMER,
+      id: input.customerId,
+      merchantId: null,
+    };
+    const sessionId = recordId(HashPrefix.SESSION);
+    const familyId = recordId(HashPrefix.FAMILY);
+    const refreshToken = newRefreshToken();
+    const expiresAt = new Date(Date.now() + REFRESH_TTL_SECONDS * 1000);
+
+    let accessToken: string;
+    try {
+      accessToken = await this.signer.sign(
+        subject,
+        sessionId,
+        this.accessTokenTtlSeconds,
+      );
+    } catch (cause) {
+      throw new AuthUnavailableException(cause);
+    }
+
+    const created = await this.sessions.createCustomerSession(
+      {
+        sessionId,
+        customerId: input.customerId,
+        familyId,
+        refreshToken,
+        expiresAt,
+        ipHash: input.ipHash,
+        userAgentHash: input.userAgentHash ?? null,
+      },
+      transactionManager,
+    );
+    if (!created) {
+      throw new InvalidAdminSessionException();
+    }
+
+    return {
+      sessionId,
+      subject,
+      accessToken,
+      refreshToken,
+      expiresIn: this.accessTokenTtlSeconds,
+    };
+  }
+
   async refresh(
     presentedToken: string,
     ipHash: Buffer | null,
@@ -218,8 +281,19 @@ export class AuthService {
       throw new RefreshTokenInvalidException();
     }
 
-    const adminId = current.merchantAdminId;
-    if (adminId === null) {
+    if (
+      current.subjectKind === ActorKind.PLATFORM_ADMIN ||
+      current.platformAdminId !== null
+    ) {
+      throw new RefreshTokenInvalidException();
+    }
+
+    const isCustomer =
+      current.subjectKind === ActorKind.CUSTOMER && current.customerId !== null;
+    const isMerchantAdmin =
+      current.subjectKind === ActorKind.MERCHANT_ADMIN &&
+      current.merchantAdminId !== null;
+    if (!isCustomer && !isMerchantAdmin) {
       throw new RefreshTokenInvalidException();
     }
 
@@ -228,22 +302,41 @@ export class AuthService {
     const expiresAt = new Date(Date.now() + REFRESH_TTL_SECONDS * 1000);
 
     // Sign before touching DB so a Vault/KMS outage leaves the current refresh token valid.
-    let owner: EnabledAdmin | null = null;
+    let preSignedSubject: Subject | null = null;
     let accessToken: string | null = null;
     if (
       current.usedAt === null &&
       current.revokedAt === null &&
       current.expiresAt.getTime() > Date.now()
     ) {
-      owner = await this.accounts.findEnabledAdmin(adminId);
-      if (owner !== null) {
+      if (isCustomer && current.customerId !== null) {
+        const enabledCustomer = await this.accounts.findEnabledCustomer(
+          current.customerId,
+        );
+        if (enabledCustomer !== null) {
+          preSignedSubject = {
+            kind: ActorKind.CUSTOMER,
+            id: current.customerId,
+            merchantId: null,
+          };
+        }
+      } else if (current.merchantAdminId !== null) {
+        const enabledAdmin = await this.accounts.findEnabledAdmin(
+          current.merchantAdminId,
+        );
+        if (enabledAdmin !== null) {
+          preSignedSubject = {
+            kind: ActorKind.MERCHANT_ADMIN,
+            id: current.merchantAdminId,
+            merchantId: enabledAdmin.merchantId,
+          };
+        }
+      }
+
+      if (preSignedSubject !== null) {
         try {
           accessToken = await this.signer.sign(
-            {
-              kind: ActorKind.MERCHANT_ADMIN,
-              id: adminId,
-              merchantId: owner.merchantId,
-            },
+            preSignedSubject,
             nextSessionId,
             this.accessTokenTtlSeconds,
           );
@@ -272,15 +365,24 @@ export class AuthService {
       case 'expired':
         throw new RefreshTokenExpiredException();
       case 'rotated': {
-        const subject: Subject = {
-          kind: ActorKind.MERCHANT_ADMIN,
-          id: adminId,
-          merchantId: txResult.merchantId,
-        };
+        const subject: Subject =
+          txResult.subjectKind === ActorKind.CUSTOMER
+            ? {
+                kind: ActorKind.CUSTOMER,
+                id: txResult.subjectId,
+                merchantId: null,
+              }
+            : {
+                kind: ActorKind.MERCHANT_ADMIN,
+                id: txResult.subjectId,
+                merchantId: txResult.merchantId,
+              };
         if (
           accessToken === null ||
-          owner === null ||
-          txResult.merchantId !== owner.merchantId
+          preSignedSubject === null ||
+          preSignedSubject.kind !== subject.kind ||
+          preSignedSubject.id !== subject.id ||
+          (preSignedSubject.merchantId ?? null) !== (subject.merchantId ?? null)
         ) {
           try {
             accessToken = await this.signer.sign(
@@ -307,32 +409,28 @@ export class AuthService {
   }
 
   async revokeAllFor(
-    adminId: string,
+    subject: Subject,
     reason = 'LOGOUT',
-    platform = false,
     options?: RevokeAllOptions,
   ): Promise<number> {
     if (options?.callerIdentity) {
       await this.sessions.requireLiveSession(options.callerIdentity);
     }
-    return this.sessions.revokeAllForAdmin(adminId, reason, platform, options);
+    return this.sessions.revokeAllForSubject(subject, reason, options);
   }
 
   async listSessions(
-    adminId: string,
+    subject: Subject,
     currentSessionId: string,
-    platform = false,
     callerIdentity?: VerifiedToken,
   ): Promise<readonly SessionSummary[]> {
     await this.sessions.requireLiveSession(
       callerIdentity ?? {
-        subject: platform
-          ? { kind: ActorKind.PLATFORM_ADMIN, id: adminId, merchantId: null }
-          : { kind: ActorKind.MERCHANT_ADMIN, id: adminId, merchantId: null },
+        subject,
         sessionId: currentSessionId,
       },
     );
-    const live = await this.sessions.listLiveForAdmin(adminId, platform);
+    const live = await this.sessions.listLiveForSubject(subject);
     return live.map((s) => ({
       sessionId: s.id,
       current: s.id === currentSessionId,

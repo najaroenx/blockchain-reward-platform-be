@@ -2,9 +2,11 @@ import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AuthEventEntity, AuthSessionEntity } from '@app/database';
 import { EntityManager, IsNull, MoreThan, Repository } from 'typeorm';
+import { ActorKind } from '../../common/domain/enums';
 import { StoredSession } from '../application/dto/stored-session.dto';
 import {
   AuthSessionStorePort,
+  CreateCustomerSessionInput,
   CreateSessionInput,
   RevokeAllOptions,
   RotateOrRejectInput,
@@ -12,6 +14,7 @@ import {
   RotateSessionOutcome,
 } from '../application/ports/auth-session-store.port';
 import { VerifiedToken } from '../application/ports/token-verifier.port';
+import { Subject, SubjectKind } from '../domain/subject';
 
 import { HashPrefix, recordId, sha256Hex } from '../../common/hash.util';
 import { AdminSessionAuthorizer } from './admin-session-authorizer';
@@ -34,6 +37,25 @@ interface LockedMerchantAdminRow {
   id: string;
   merchant_id: string | null;
   disabled_at: Date | null;
+}
+
+interface LockedCustomerRow {
+  id: string;
+  disabled_at: Date | null;
+  status: string;
+}
+
+function ownerColumnFor(
+  kind: SubjectKind,
+): 'merchant_admin_id' | 'customer_id' | 'platform_admin_id' {
+  switch (kind) {
+    case ActorKind.MERCHANT_ADMIN:
+      return 'merchant_admin_id';
+    case ActorKind.CUSTOMER:
+      return 'customer_id';
+    case ActorKind.PLATFORM_ADMIN:
+      return 'platform_admin_id';
+  }
 }
 
 // ROTATED has no separate revoke event because the child row's REFRESH event records rotation.
@@ -62,14 +84,14 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
   async create(
     input: CreateSessionInput,
     manager: EntityManager,
-    kind: 'PLATFORM_ADMIN' | 'MERCHANT_ADMIN' = 'MERCHANT_ADMIN',
+    kind: SubjectKind = 'MERCHANT_ADMIN',
   ): Promise<void> {
     await manager.withRepository(this.sessions).insert({
       id: input.sessionId,
       subjectKind: kind,
       merchantAdminId: kind === 'MERCHANT_ADMIN' ? input.adminId : null,
       platformAdminId: kind === 'PLATFORM_ADMIN' ? input.adminId : null,
-      customerId: null,
+      customerId: kind === 'CUSTOMER' ? input.adminId : null,
       familyId: input.familyId,
       refreshTokenHash: sha256Hex(input.refreshToken),
       parentId: null,
@@ -88,6 +110,45 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
       input.ipHash,
       manager.withRepository(this.events),
     );
+  }
+
+  async createCustomerSession(
+    input: CreateCustomerSessionInput,
+    transactionManager?: unknown,
+  ): Promise<boolean> {
+    const persist = async (manager: EntityManager): Promise<boolean> => {
+      const [active] = await manager.query<Array<{ id: string }>>(
+        `SELECT id
+           FROM customer
+          WHERE id = $1
+            AND disabled_at IS NULL
+            AND status NOT IN ('SUSPENDED', 'CLOSED')
+            FOR SHARE`,
+        [input.customerId],
+      );
+      if (!active) {
+        return false;
+      }
+      await this.create(
+        {
+          sessionId: input.sessionId,
+          adminId: input.customerId,
+          familyId: input.familyId,
+          refreshToken: input.refreshToken,
+          expiresAt: input.expiresAt,
+          userAgentHash: input.userAgentHash,
+          ipHash: input.ipHash,
+        },
+        manager,
+        'CUSTOMER',
+      );
+      return true;
+    };
+
+    if (transactionManager) {
+      return persist(transactionManager as EntityManager);
+    }
+    return this.sessions.manager.transaction('READ COMMITTED', persist);
   }
 
   async findByToken(refreshToken: string): Promise<StoredSession | null> {
@@ -171,7 +232,106 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
           return { outcome: 'expired' };
         }
 
-        if (!row.merchant_admin_id) {
+        if (row.subject_kind === 'CUSTOMER' && row.customer_id !== null) {
+          const [customer] = await manager.query<LockedCustomerRow[]>(
+            `SELECT id, disabled_at, status
+               FROM customer
+              WHERE id = $1
+                FOR SHARE`,
+            [row.customer_id],
+          );
+          if (
+            !customer ||
+            customer.disabled_at !== null ||
+            customer.status === 'SUSPENDED' ||
+            customer.status === 'CLOSED'
+          ) {
+            const [{ count: revokedCount }] = await manager.query<
+              Array<{ count: number }>
+            >(
+              `WITH target AS (
+                 SELECT id
+                   FROM auth_session
+                  WHERE customer_id = $1
+                    AND revoked_at IS NULL
+                  ORDER BY id
+                    FOR UPDATE
+               ),
+               updated AS (
+                 UPDATE auth_session s
+                    SET revoked_at = now(),
+                        revoked_reason = 'ADMIN_REVOKED'
+                   FROM target
+                  WHERE s.id = target.id
+                 RETURNING s.id
+               )
+               SELECT count(*)::int AS count FROM updated`,
+              [row.customer_id],
+            );
+            if (revokedCount > 0) {
+              await this.recordEvent(
+                'ADMIN_REVOKED',
+                row.subject_kind,
+                row.customer_id,
+                row.id,
+                input.ipHash,
+                manager.withRepository(this.events),
+              );
+            }
+            return { outcome: 'revoked' };
+          }
+
+          await manager.query(
+            `WITH updated AS (
+               UPDATE auth_session
+                  SET used_at = now(),
+                      revoked_at = now(),
+                      revoked_reason = 'ROTATED'
+                WHERE id = $1
+               RETURNING id
+             )
+             SELECT id FROM updated`,
+            [row.id],
+          );
+
+          await manager.withRepository(this.sessions).insert({
+            id: input.nextSessionId,
+            subjectKind: row.subject_kind,
+            merchantAdminId: null,
+            customerId: row.customer_id,
+            platformAdminId: null,
+            familyId: row.family_id,
+            refreshTokenHash: sha256Hex(input.nextRefreshToken),
+            parentId: row.id,
+            userAgentHash: row.user_agent_hash,
+            ipHash: input.ipHash,
+            expiresAt: input.expiresAt,
+            usedAt: null,
+            revokedAt: null,
+            revokedReason: null,
+          });
+
+          await this.recordEvent(
+            'REFRESH',
+            row.subject_kind,
+            row.customer_id,
+            input.nextSessionId,
+            input.ipHash,
+            manager.withRepository(this.events),
+          );
+
+          return {
+            outcome: 'rotated',
+            subjectKind: 'CUSTOMER',
+            subjectId: row.customer_id,
+            merchantId: null,
+          };
+        }
+
+        if (
+          row.subject_kind !== 'MERCHANT_ADMIN' ||
+          row.merchant_admin_id === null
+        ) {
           return { outcome: 'revoked' };
         }
 
@@ -257,7 +417,12 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
           manager.withRepository(this.events),
         );
 
-        return { outcome: 'rotated', merchantId: owner.merchant_id ?? null };
+        return {
+          outcome: 'rotated',
+          subjectKind: 'MERCHANT_ADMIN',
+          subjectId: row.merchant_admin_id,
+          merchantId: owner.merchant_id ?? null,
+        };
       },
     );
   }
@@ -411,18 +576,15 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
     );
   }
 
-  async revokeAllForAdmin(
-    adminId: string,
+  async revokeAllForSubject(
+    subject: Subject,
     reason: string,
-    platform = false,
     options?: RevokeAllOptions,
   ): Promise<number> {
     return this.sessions.manager.transaction(
       'READ COMMITTED',
       async (manager) => {
-        const ownerColumn = platform
-          ? 'platform_admin_id'
-          : 'merchant_admin_id';
+        const ownerColumn = ownerColumnFor(subject.kind);
         const [{ count }] = await manager.query<Array<{ count: number }>>(
           `WITH target AS (
              SELECT id
@@ -441,13 +603,13 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
              RETURNING s.id
            )
            SELECT count(*)::int AS count FROM updated`,
-          [adminId, reason],
+          [subject.id, reason],
         );
         if (count > 0) {
           await this.recordRevokeEvent(
             reason,
-            platform ? 'PLATFORM_ADMIN' : 'MERCHANT_ADMIN',
-            adminId,
+            subject.kind,
+            subject.id,
             options?.initiatingSessionId ?? null,
             options?.ipHash ?? null,
             manager.withRepository(this.events),
@@ -458,15 +620,18 @@ export class SqlAuthSessionStore implements AuthSessionStorePort {
     );
   }
 
-  async listLiveForAdmin(
-    adminId: string,
-    platform = false,
+  async listLiveForSubject(
+    subject: Subject,
   ): Promise<readonly StoredSession[]> {
+    const ownerWhere =
+      subject.kind === ActorKind.PLATFORM_ADMIN
+        ? { platformAdminId: subject.id }
+        : subject.kind === ActorKind.CUSTOMER
+        ? { customerId: subject.id }
+        : { merchantAdminId: subject.id };
     const rows = await this.sessions.find({
       where: {
-        ...(platform
-          ? { platformAdminId: adminId }
-          : { merchantAdminId: adminId }),
+        ...ownerWhere,
         revokedAt: IsNull(),
         expiresAt: MoreThan(new Date()),
       },

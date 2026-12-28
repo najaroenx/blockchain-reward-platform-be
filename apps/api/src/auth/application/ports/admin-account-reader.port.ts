@@ -16,6 +16,10 @@ export interface EnabledAdmin {
   readonly merchantId: string | null;
 }
 
+export interface EnabledCustomer {
+  readonly id: string;
+}
+
 export interface RegisterAdminRecord {
   readonly id: string;
   readonly email: string;
@@ -30,5 +34,9 @@ export interface AdminAccountReaderPort {
   findByUsername(username: string): Promise<PlatformAccount | null>;
   findByEmail(emailNormalized: string): Promise<AdminAccount | null>;
   findEnabledAdmin(adminId: string): Promise<EnabledAdmin | null>;
+  findEnabledCustomer(
+    customerId: string,
+    transactionManager?: unknown,
+  ): Promise<EnabledCustomer | null>;
   registerAdmin(input: RegisterAdminRecord): Promise<boolean>;
 }
