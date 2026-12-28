@@ -19,12 +19,25 @@ export interface VaultTransitOptions {
   readonly addr: string;
   readonly token: string;
   readonly keyName: string;
+  readonly signingVersion?: number;
+  readonly verifyingVersions?: readonly number[];
+}
+
+export interface VaultTransitKeyVersion {
+  readonly version: number;
+  readonly publicKey: KeyObject;
+  readonly jwk: PublicJwk;
 }
 
 export interface VaultTransitSigningKey {
   readonly signingVersion: number;
   readonly publicKey: KeyObject;
   readonly jwk: PublicJwk;
+  readonly verifyingKeys: readonly VaultTransitKeyVersion[];
+}
+
+function safeVersionFloor(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : 1;
 }
 
 export async function fetchVaultTransitPublicKeys(
@@ -58,6 +71,8 @@ export async function fetchVaultTransitPublicKeys(
     data?: {
       type?: unknown;
       latest_version?: unknown;
+      min_available_version?: unknown;
+      min_decryption_version?: unknown;
       keys?: Record<string, { public_key?: unknown } | undefined>;
     };
   } | null;
@@ -69,36 +84,95 @@ export async function fetchVaultTransitPublicKeys(
     );
   }
   if (data.type !== 'ecdsa-p256') {
-    throw new Error('JWT signing requires an EC P-256 key');
-  }
-
-  const signingVersion = data.latest_version;
-  if (
-    typeof signingVersion !== 'number' ||
-    !Number.isSafeInteger(signingVersion) ||
-    signingVersion < 1
-  ) {
     throw new Error(
-      `Vault Transit key "${options.keyName}" has an invalid latest_version`,
+      `Vault Transit key "${options.keyName}": JWT signing requires an EC P-256 key`,
     );
   }
 
-  const pem = data.keys?.[String(signingVersion)]?.public_key;
-  if (typeof pem !== 'string' || pem.length === 0) {
-    throw new Error(
-      `Vault Transit key "${options.keyName}" version ${signingVersion} did not return a public key`,
+  let signingVersion: number;
+  if (options.signingVersion !== undefined) {
+    if (
+      !Number.isSafeInteger(options.signingVersion) ||
+      options.signingVersion < 1
+    ) {
+      throw new Error(
+        `Vault Transit key "${options.keyName}" has an invalid signingVersion ${options.signingVersion}`,
+      );
+    }
+    signingVersion = options.signingVersion;
+  } else {
+    if (
+      typeof data.latest_version !== 'number' ||
+      !Number.isSafeInteger(data.latest_version) ||
+      data.latest_version < 1
+    ) {
+      throw new Error(
+        `Vault Transit key "${options.keyName}" has an invalid latest_version`,
+      );
+    }
+    signingVersion = data.latest_version;
+  }
+
+  let versionsToLoad: number[];
+  if (options.verifyingVersions && options.verifyingVersions.length > 0) {
+    for (const version of options.verifyingVersions) {
+      if (!Number.isSafeInteger(version) || version < 1) {
+        throw new Error(
+          `Vault Transit key "${options.keyName}" has an invalid verifying version ${version}`,
+        );
+      }
+    }
+    versionsToLoad = Array.from(
+      new Set([signingVersion, ...options.verifyingVersions]),
+    );
+  } else {
+    const minAvailableVersion = Math.max(
+      1,
+      safeVersionFloor(data.min_available_version),
+      safeVersionFloor(data.min_decryption_version),
+    );
+    const availableVersions = Object.keys(data.keys ?? {})
+      .filter((key) => /^[1-9][0-9]*$/.test(key))
+      .map((key) => Number(key))
+      .filter(
+        (version) =>
+          Number.isSafeInteger(version) && version >= minAvailableVersion,
+      )
+      .sort((a, b) => a - b);
+    versionsToLoad = Array.from(
+      new Set([signingVersion, ...availableVersions]),
     );
   }
 
-  let publicKey: KeyObject;
-  try {
-    publicKey = createPublicKey(pem);
-  } catch {
-    throw new Error('JWT signing requires an EC P-256 key');
+  const verifyingKeys: VaultTransitKeyVersion[] = [];
+  for (const version of versionsToLoad) {
+    const pem = data.keys?.[String(version)]?.public_key;
+    if (typeof pem !== 'string' || pem.length === 0) {
+      throw new Error(
+        `Vault Transit key "${options.keyName}" version ${version} did not return a public key`,
+      );
+    }
+
+    let publicKey: KeyObject;
+    let jwk: PublicJwk;
+    try {
+      publicKey = createPublicKey(pem);
+      jwk = toPublicJwk(publicKey);
+    } catch {
+      throw new Error(
+        `Vault Transit key "${options.keyName}" version ${version}: JWT signing requires an EC P-256 key`,
+      );
+    }
+    verifyingKeys.push({ version, publicKey, jwk });
   }
 
-  const jwk = toPublicJwk(publicKey);
-  return { signingVersion, publicKey, jwk };
+  const activeKey = verifyingKeys[0];
+  return {
+    signingVersion,
+    publicKey: activeKey.publicKey,
+    jwk: activeKey.jwk,
+    verifyingKeys: Object.freeze(verifyingKeys),
+  };
 }
 
 export class VaultTransitTokenSigner implements TokenSignerPort {

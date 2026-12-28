@@ -27,6 +27,17 @@ function identifierHash(email: string): string {
   return `0x${createHash('sha256').update(email).digest('hex')}`;
 }
 
+function extractRefreshCookie(setCookieHeader: string[] | undefined): string {
+  const cookie = (setCookieHeader ?? []).find((c) =>
+    c.startsWith('refresh_token='),
+  );
+  if (!cookie) {
+    throw new Error('Expected refresh_token Set-Cookie header');
+  }
+  const value = cookie.split(';')[0].split('=')[1];
+  return decodeURIComponent(value);
+}
+
 async function createAppWithEnv(
   overrides: Record<string, string | undefined>,
 ): Promise<INestApplication> {
@@ -145,11 +156,15 @@ describe('JWKS and ES256 signing (e2e)', () => {
       app = await createAppWithEnv({
         APP_ENV: 'test',
         AUTH_SIGNING_PRIVATE_KEY_PEM: pem,
+        AUTH_VERIFYING_PUBLIC_KEYS_PEM: undefined,
         AUTH_VAULT_ADDR: undefined,
         AUTH_VAULT_TOKEN: undefined,
         AUTH_VAULT_TRANSIT_KEY: undefined,
+        AUTH_VAULT_SIGNING_VERSION: undefined,
+        AUTH_VAULT_VERIFYING_VERSIONS: undefined,
         AUTH_SIGNING_KEY_ID: undefined,
         AUTH_SIGNING_KMS_REGION: undefined,
+        AUTH_VERIFYING_KEY_IDS: undefined,
         AUTH_JWT_ISSUER: undefined,
         AUTH_JWT_AUDIENCE: undefined,
         COUPON_REDEEM_ENABLED: 'false',
@@ -306,11 +321,15 @@ describe('JWKS and ES256 signing (e2e)', () => {
       app = await createAppWithEnv({
         APP_ENV: 'production',
         AUTH_SIGNING_PRIVATE_KEY_PEM: undefined,
+        AUTH_VERIFYING_PUBLIC_KEYS_PEM: undefined,
         AUTH_SIGNING_KEY_ID: undefined,
         AUTH_SIGNING_KMS_REGION: undefined,
+        AUTH_VERIFYING_KEY_IDS: undefined,
         AUTH_VAULT_ADDR: VAULT_ADDR,
         AUTH_VAULT_TOKEN: leastPrivilegeToken,
         AUTH_VAULT_TRANSIT_KEY: transitKeyName,
+        AUTH_VAULT_SIGNING_VERSION: undefined,
+        AUTH_VAULT_VERIFYING_VERSIONS: undefined,
         AUTH_JWT_ISSUER: 'reward-platform',
         AUTH_JWT_AUDIENCE: 'reward-platform-api',
         COUPON_REDEEM_ENABLED: 'false',
@@ -451,6 +470,306 @@ describe('JWKS and ES256 signing (e2e)', () => {
       } finally {
         fetchSpy.mockRestore();
       }
+    });
+  });
+
+  describe('Live 4-stage Vault Transit zero-downtime key rotation in production', () => {
+    let vaultAvailable = false;
+    let currentApp: INestApplication | undefined;
+    let transitKeyName: string | undefined;
+    let policyName: string | undefined;
+    let leastPrivilegeToken: string | undefined;
+    const adminIds: string[] = [];
+    const emails: string[] = [];
+
+    async function bootRotationStageApp(
+      stageOverrides: Record<string, string | undefined>,
+    ): Promise<INestApplication> {
+      if (currentApp) {
+        await currentApp.close();
+        currentApp = undefined;
+      }
+      currentApp = await createAppWithEnv({
+        APP_ENV: 'production',
+        AUTH_SIGNING_PRIVATE_KEY_PEM: undefined,
+        AUTH_VERIFYING_PUBLIC_KEYS_PEM: undefined,
+        AUTH_SIGNING_KEY_ID: undefined,
+        AUTH_SIGNING_KMS_REGION: undefined,
+        AUTH_VERIFYING_KEY_IDS: undefined,
+        AUTH_VAULT_ADDR: VAULT_ADDR,
+        AUTH_VAULT_TOKEN: leastPrivilegeToken,
+        AUTH_VAULT_TRANSIT_KEY: transitKeyName,
+        AUTH_VAULT_SIGNING_VERSION: undefined,
+        AUTH_VAULT_VERIFYING_VERSIONS: undefined,
+        AUTH_JWT_ISSUER: 'reward-platform',
+        AUTH_JWT_AUDIENCE: 'reward-platform-api',
+        COUPON_REDEEM_ENABLED: 'false',
+        ...stageOverrides,
+      });
+      return currentApp;
+    }
+
+    beforeAll(async () => {
+      vaultAvailable = await isVaultReachable();
+      if (!vaultAvailable) {
+        return;
+      }
+
+      transitKeyName = `auth-rot-${randomUUID()}`;
+      policyName = `${transitKeyName}-policy`;
+
+      const createKeyRes = await fetch(
+        `${VAULT_ADDR}/v1/transit/keys/${transitKeyName}`,
+        {
+          method: 'POST',
+          headers: {
+            'X-Vault-Token': VAULT_ROOT_TOKEN,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ type: 'ecdsa-p256' }),
+        },
+      );
+      if (!createKeyRes.ok) {
+        throw new Error(
+          `Failed to create rotation Vault key: ${createKeyRes.status}`,
+        );
+      }
+
+      const aclPolicy = [
+        `path "transit/keys/${transitKeyName}" {`,
+        '  capabilities = ["read"]',
+        '}',
+        `path "transit/sign/${transitKeyName}/sha2-256" {`,
+        '  capabilities = ["update"]',
+        '}',
+      ].join('\n');
+
+      const createPolicyRes = await fetch(
+        `${VAULT_ADDR}/v1/sys/policies/acl/${policyName}`,
+        {
+          method: 'PUT',
+          headers: {
+            'X-Vault-Token': VAULT_ROOT_TOKEN,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ policy: aclPolicy }),
+        },
+      );
+      if (!createPolicyRes.ok) {
+        throw new Error(
+          `Failed to create rotation Vault policy: ${createPolicyRes.status}`,
+        );
+      }
+
+      const createTokenRes = await fetch(`${VAULT_ADDR}/v1/auth/token/create`, {
+        method: 'POST',
+        headers: {
+          'X-Vault-Token': VAULT_ROOT_TOKEN,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          policies: [policyName],
+          no_default_policy: true,
+          ttl: '10m',
+          renewable: false,
+        }),
+      });
+      if (!createTokenRes.ok) {
+        throw new Error(
+          `Failed to create rotation Vault child token: ${createTokenRes.status}`,
+        );
+      }
+      const tokenBody = (await createTokenRes.json()) as {
+        auth: { client_token: string };
+      };
+      leastPrivilegeToken = tokenBody.auth.client_token;
+    });
+
+    afterAll(async () => {
+      if (currentApp) {
+        await cleanupAdminRecords(currentApp.get(DataSource), adminIds, emails);
+        await currentApp.close();
+        currentApp = undefined;
+      }
+      if (vaultAvailable) {
+        if (leastPrivilegeToken) {
+          await fetch(`${VAULT_ADDR}/v1/auth/token/revoke`, {
+            method: 'POST',
+            headers: {
+              'X-Vault-Token': VAULT_ROOT_TOKEN,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ token: leastPrivilegeToken }),
+          });
+        }
+        if (policyName) {
+          await fetch(`${VAULT_ADDR}/v1/sys/policies/acl/${policyName}`, {
+            method: 'DELETE',
+            headers: { 'X-Vault-Token': VAULT_ROOT_TOKEN },
+          });
+        }
+        if (transitKeyName) {
+          await fetch(
+            `${VAULT_ADDR}/v1/transit/keys/${transitKeyName}/config`,
+            {
+              method: 'POST',
+              headers: {
+                'X-Vault-Token': VAULT_ROOT_TOKEN,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ deletion_allowed: true }),
+            },
+          );
+          await fetch(`${VAULT_ADDR}/v1/transit/keys/${transitKeyName}`, {
+            method: 'DELETE',
+            headers: { 'X-Vault-Token': VAULT_ROOT_TOKEN },
+          });
+        }
+      }
+    });
+
+    it('rotates signing keys across Stages 1..4 without logging out active sessions', async () => {
+      if (process.env.VAULT_E2E_REQUIRED === 'true') {
+        expect(vaultAvailable).toBe(true);
+      }
+      if (!vaultAvailable || !leastPrivilegeToken || !transitKeyName) {
+        return;
+      }
+
+      // Stage 1: sign=v1, verify=v1
+      const appStage1 = await bootRotationStageApp({});
+
+      const email = `jwks-rot-${randomUUID()}@shop.co.th`;
+      emails.push(email);
+
+      const regRes = await request(appStage1.getHttpServer())
+        .post('/api/v1/auth/register')
+        .send({
+          email,
+          password: PASSWORD,
+          displayName: 'Vault Rotation Owner',
+        })
+        .expect(201);
+      adminIds.push((regRes.body as { adminId: string }).adminId);
+
+      const loginStage1Res = await request(appStage1.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({ email, password: PASSWORD })
+        .expect(200);
+      const tokenV1 = (loginStage1Res.body as { accessToken: string })
+        .accessToken;
+      const refreshCookie1 = extractRefreshCookie(
+        loginStage1Res.headers['set-cookie'] as unknown as string[],
+      );
+
+      const jwksStage1 = (
+        await request(appStage1.getHttpServer())
+          .get('/.well-known/jwks.json')
+          .expect(200)
+      ).body as { keys: Array<CryptoJsonWebKey & { kid: string }> };
+      expect(jwksStage1.keys).toHaveLength(1);
+      const [jwk1] = jwksStage1.keys;
+      const kid1 = jwk1.kid;
+      expect(verifyJwtWithJwk(tokenV1, jwk1).header.kid).toBe(kid1);
+
+      await request(appStage1.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', `Bearer ${tokenV1}`)
+        .expect(200);
+
+      // Rotate key in Vault to create v2 (operator action using root token)
+      const rotateRes = await fetch(
+        `${VAULT_ADDR}/v1/transit/keys/${transitKeyName}/rotate`,
+        {
+          method: 'POST',
+          headers: { 'X-Vault-Token': VAULT_ROOT_TOKEN },
+        },
+      );
+      expect(rotateRes.ok).toBe(true);
+
+      // Stage 2: sign=v1, verify=v1+v2
+      const appStage2 = await bootRotationStageApp({
+        AUTH_VAULT_SIGNING_VERSION: '1',
+      });
+
+      const jwksStage2 = (
+        await request(appStage2.getHttpServer())
+          .get('/.well-known/jwks.json')
+          .expect(200)
+      ).body as { keys: Array<CryptoJsonWebKey & { kid: string }> };
+      expect(jwksStage2.keys).toHaveLength(2);
+      const jwk2FromStage2 = jwksStage2.keys.find((k) => k.kid !== kid1);
+      if (!jwk2FromStage2) {
+        throw new Error('Expected rotated v2 JWK in Stage 2 JWKS');
+      }
+      const kid2 = jwk2FromStage2.kid;
+      expect(jwksStage2.keys.map((k) => k.kid)).toEqual([kid1, kid2]);
+
+      const loginStage2Res = await request(appStage2.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({ email, password: PASSWORD })
+        .expect(200);
+      const tokenStage2 = (loginStage2Res.body as { accessToken: string })
+        .accessToken;
+      expect(verifyJwtWithJwk(tokenStage2, jwk1).header.kid).toBe(kid1);
+
+      await request(appStage2.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', `Bearer ${tokenV1}`)
+        .expect(200);
+
+      // Stage 3: sign=v2, verify=v1+v2
+      const appStage3 = await bootRotationStageApp({
+        AUTH_VAULT_SIGNING_VERSION: '2',
+      });
+
+      const jwksStage3 = (
+        await request(appStage3.getHttpServer())
+          .get('/.well-known/jwks.json')
+          .expect(200)
+      ).body as { keys: Array<CryptoJsonWebKey & { kid: string }> };
+      expect(jwksStage3.keys.map((k) => k.kid)).toEqual([kid2, kid1]);
+
+      await request(appStage3.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', `Bearer ${tokenV1}`)
+        .expect(200);
+
+      const refreshRes = await request(appStage3.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `refresh_token=${refreshCookie1}`)
+        .expect(200);
+      const tokenV2 = (refreshRes.body as { accessToken: string }).accessToken;
+      expect(verifyJwtWithJwk(tokenV2, jwk2FromStage2).header.kid).toBe(kid2);
+
+      await request(appStage3.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', `Bearer ${tokenV2}`)
+        .expect(200);
+
+      // Stage 4: sign=v2, verify=v2 (v1 retired)
+      const appStage4 = await bootRotationStageApp({
+        AUTH_VAULT_SIGNING_VERSION: '2',
+        AUTH_VAULT_VERIFYING_VERSIONS: '2',
+      });
+
+      const jwksStage4 = (
+        await request(appStage4.getHttpServer())
+          .get('/.well-known/jwks.json')
+          .expect(200)
+      ).body as { keys: Array<CryptoJsonWebKey & { kid: string }> };
+      expect(jwksStage4.keys).toHaveLength(1);
+      expect(jwksStage4.keys[0].kid).toBe(kid2);
+
+      await request(appStage4.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', `Bearer ${tokenV1}`)
+        .expect(401);
+
+      await request(appStage4.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', `Bearer ${tokenV2}`)
+        .expect(200);
     });
   });
 });

@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { ConfigService } from './config.service';
 import {
   ApiEnvSchema,
@@ -152,5 +153,140 @@ describe('auth signing configuration', () => {
       APP_ENV: 'development',
     });
     expect(result.success).toBe(false);
+  });
+
+  it('parses and deduplicates AUTH_VAULT_SIGNING_VERSION and AUTH_VAULT_VERIFYING_VERSIONS', () => {
+    const parsed = ApiEnvSchema.parse({
+      DATABASE_URL: databaseUrl,
+      APP_ENV: 'production',
+      ...vaultEnv,
+      AUTH_VAULT_SIGNING_VERSION: '2',
+      AUTH_VAULT_VERIFYING_VERSIONS: ' 1 , 2 , 1 ',
+      ...binding,
+    });
+    const config = new ConfigService(parsed);
+    expect(config.authVaultTransit).toEqual({
+      addr: 'http://127.0.0.1:8200',
+      token: 'vault-token',
+      keyName: 'auth-jwt',
+      signingVersion: 2,
+      verifyingVersions: [1, 2],
+    });
+  });
+
+  it.each([
+    { AUTH_VAULT_SIGNING_VERSION: '0' },
+    { AUTH_VAULT_SIGNING_VERSION: '-1' },
+    { AUTH_VAULT_SIGNING_VERSION: 'abc' },
+    { AUTH_VAULT_VERIFYING_VERSIONS: '' },
+    { AUTH_VAULT_VERIFYING_VERSIONS: '0,1' },
+    { AUTH_VAULT_VERIFYING_VERSIONS: '1,abc' },
+    { AUTH_VAULT_VERIFYING_VERSIONS: '1,' },
+  ])('rejects invalid Vault version setting %p', (invalidVersion) => {
+    const result = ApiEnvSchema.safeParse({
+      DATABASE_URL: databaseUrl,
+      APP_ENV: 'production',
+      ...vaultEnv,
+      ...invalidVersion,
+      ...binding,
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it.each([
+    { AUTH_VAULT_SIGNING_VERSION: '1' },
+    { AUTH_VAULT_VERIFYING_VERSIONS: '1,2' },
+  ])(
+    'rejects Vault rotation variables when Vault Transit is not configured (%p)',
+    (orphanVaultRotation) => {
+      const result = ApiEnvSchema.safeParse({
+        DATABASE_URL: databaseUrl,
+        APP_ENV: 'production',
+        ...kmsEnv,
+        ...orphanVaultRotation,
+        ...binding,
+      });
+      expect(result.success).toBe(false);
+    },
+  );
+
+  it('parses AUTH_VERIFYING_KEY_IDS and deduplicates against AUTH_SIGNING_KEY_ID', () => {
+    const parsed = ApiEnvSchema.parse({
+      DATABASE_URL: databaseUrl,
+      APP_ENV: 'production',
+      ...kmsEnv,
+      AUTH_VERIFYING_KEY_IDS: ` ${kmsEnv.AUTH_SIGNING_KEY_ID} , arn:aws:kms:ap-southeast-1:123456789012:key/old , arn:aws:kms:ap-southeast-1:123456789012:key/old `,
+      ...binding,
+    });
+    const config = new ConfigService(parsed);
+    expect(config.authVerifyingKeyIds).toEqual([
+      'arn:aws:kms:ap-southeast-1:123456789012:key/old',
+    ]);
+  });
+
+  it('rejects AUTH_VERIFYING_KEY_IDS when KMS signing is not configured or contains empty entries', () => {
+    expect(
+      ApiEnvSchema.safeParse({
+        DATABASE_URL: databaseUrl,
+        APP_ENV: 'production',
+        ...vaultEnv,
+        AUTH_VERIFYING_KEY_IDS: 'key-old',
+        ...binding,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      ApiEnvSchema.safeParse({
+        DATABASE_URL: databaseUrl,
+        APP_ENV: 'production',
+        ...kmsEnv,
+        AUTH_VERIFYING_KEY_IDS: 'key-old, ',
+        ...binding,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('extracts multiple PEM public keys from AUTH_VERIFYING_PUBLIC_KEYS_PEM outside production and forbids it in production', () => {
+    const pubA = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+      .publicKey.export({ format: 'pem', type: 'spki' })
+      .toString()
+      .trim();
+    const pubB = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+      .publicKey.export({ format: 'pem', type: 'spki' })
+      .toString()
+      .trim();
+
+    const parsed = ApiEnvSchema.parse({
+      DATABASE_URL: databaseUrl,
+      APP_ENV: 'test',
+      AUTH_SIGNING_PRIVATE_KEY_PEM: 'pem-fixture',
+      AUTH_VERIFYING_PUBLIC_KEYS_PEM: `${pubA},\n\n${pubB}`,
+    });
+    expect(new ConfigService(parsed).authVerifyingPublicKeysPem).toEqual([
+      pubA,
+      pubB,
+    ]);
+
+    const inProd = ApiEnvSchema.safeParse({
+      DATABASE_URL: databaseUrl,
+      APP_ENV: 'production',
+      AUTH_VERIFYING_PUBLIC_KEYS_PEM: pubA,
+      ...vaultEnv,
+      ...binding,
+    });
+    expect(inProd.success).toBe(false);
+    if (!inProd.success) {
+      expect(inProd.error.issues.map((i) => i.message)).toContain(
+        'AUTH_VERIFYING_PUBLIC_KEYS_PEM must not be set in production',
+      );
+    }
+
+    const malformed = ApiEnvSchema.safeParse({
+      DATABASE_URL: databaseUrl,
+      APP_ENV: 'test',
+      AUTH_SIGNING_PRIVATE_KEY_PEM: 'pem-fixture',
+      AUTH_VERIFYING_PUBLIC_KEYS_PEM: `${pubA}\nnot-a-pem-block`,
+    });
+    expect(malformed.success).toBe(false);
   });
 });

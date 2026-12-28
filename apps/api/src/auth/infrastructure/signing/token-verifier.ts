@@ -31,18 +31,35 @@ function isClaims(value: unknown): value is Claims {
   );
 }
 
+function isKeyList(
+  value: KeyObject | readonly KeyObject[],
+): value is readonly KeyObject[] {
+  return Array.isArray(value);
+}
+
 /**
- * Verifies an ES256 JWS against the configured public key without calling
- * Vault or KMS at request time.
+ * Verifies an ES256 JWS by selecting the preloaded verification key matching
+ * `header.kid` without calling Vault or KMS at request time.
  */
 export class Es256TokenVerifier implements TokenVerifierPort {
-  private readonly expectedKid: string;
+  private readonly keysByKid: ReadonlyMap<string, KeyObject>;
 
   constructor(
-    private readonly publicKey: KeyObject,
+    publicKeys: KeyObject | readonly KeyObject[],
     private readonly binding?: TokenBinding,
   ) {
-    this.expectedKid = toPublicJwk(publicKey).kid;
+    const keyList = isKeyList(publicKeys) ? publicKeys : [publicKeys];
+    if (keyList.length === 0) {
+      throw new Error('Es256TokenVerifier requires at least one public key');
+    }
+    const map = new Map<string, KeyObject>();
+    for (const key of keyList) {
+      const { kid } = toPublicJwk(key);
+      if (!map.has(kid)) {
+        map.set(kid, key);
+      }
+    }
+    this.keysByKid = map;
   }
 
   async verify(accessToken: string): Promise<VerifiedToken> {
@@ -56,14 +73,20 @@ export class Es256TokenVerifier implements TokenVerifierPort {
       const header = JSON.parse(
         base64urlDecode(headerB64).toString('utf8'),
       ) as Record<string, unknown> | null;
-      if (!header || typeof header !== 'object' || header.alg !== 'ES256') {
+      if (
+        !header ||
+        typeof header !== 'object' ||
+        Array.isArray(header) ||
+        header.alg !== 'ES256'
+      ) {
         throw new Error('unsupported alg');
       }
-      if (
-        header.kid !== undefined &&
-        (typeof header.kid !== 'string' || header.kid !== this.expectedKid)
-      ) {
-        throw new Error('unexpected kid');
+      if (typeof header.kid !== 'string' || header.kid.length === 0) {
+        throw new Error('missing kid');
+      }
+      const publicKey = this.keysByKid.get(header.kid);
+      if (!publicKey) {
+        throw new Error('unknown kid');
       }
 
       const payload = JSON.parse(base64urlDecode(payloadB64).toString('utf8'));
@@ -86,7 +109,7 @@ export class Es256TokenVerifier implements TokenVerifierPort {
       verifier.end();
       const signature = base64urlDecode(signatureB64);
       const signatureOk = verifier.verify(
-        { key: this.publicKey, dsaEncoding: 'ieee-p1363' },
+        { key: publicKey, dsaEncoding: 'ieee-p1363' },
         signature,
       );
       if (!signatureOk) {
