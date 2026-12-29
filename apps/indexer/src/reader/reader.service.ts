@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { setTimeout as wait } from 'node:timers/promises';
 import { keccak256 } from 'ethers';
-import { sandboxThbRuntimeHash } from '@app/contracts';
+import { pointFactoryRuntimeHash, sandboxThbRuntimeHash } from '@app/contracts';
 import { FinalityService } from '../finality/finality.service';
 import {
   projectListingOperations,
@@ -15,6 +15,7 @@ import {
 } from '../projector/listing-operations';
 import { projectMarketplaceCatalog } from '../projector/marketplace-catalog';
 import { applyDecodedEvents, ProjectorRejected } from '../projector/registry';
+import { projectPointTypes } from '../projector/point-types';
 import { projectThbReceipts } from '../projector/thb-mint';
 import { ChainChanged, ChainReader } from './chain-reader';
 import { canonicalHash, findForkBlock } from '../reorg/detect';
@@ -30,6 +31,7 @@ export class ReaderService
   private readonly logger = new Logger(ReaderService.name);
   private readonly shutdown = new AbortController();
   private running: Promise<void> | undefined;
+  private lastPointStep = '';
   private lastReceiptStep = '';
   private lastListingReceiptStep = '';
   private deploymentVerified = false;
@@ -80,6 +82,16 @@ export class ReaderService
           ) !== sandboxThbRuntimeHash
         )
           throw new ChainChanged('Unexpected THB runtime code');
+        if (
+          this.settings.INDEXER_POINT_TYPES_ENABLED === 'true' &&
+          keccak256(
+            await this.chain.runtimeCode(
+              this.settings.POINT_FACTORY_ADDRESS,
+              signal,
+            ),
+          ) !== pointFactoryRuntimeHash
+        )
+          throw new ChainChanged('Unexpected point Factory runtime code');
         this.deploymentVerified = true;
       }
       const head = await this.chain.head(signal);
@@ -159,6 +171,16 @@ export class ReaderService
           this.settings,
           signal,
           this.lastReceiptStep,
+        );
+      }
+      if (this.settings.INDEXER_POINT_TYPES_ENABLED === 'true') {
+        this.lastPointStep = await projectPointTypes(
+          client,
+          this.lease.owner,
+          this.chain,
+          this.settings,
+          signal,
+          this.lastPointStep,
         );
       }
       const listingDeployment = resolveListingProjectorDeployment(

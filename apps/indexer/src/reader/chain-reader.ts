@@ -116,6 +116,43 @@ export class ChainReader {
     return logs.sort((left, right) => left.logIndex - right.logIndex);
   }
 
+  async eventLogs(
+    address: string,
+    topic: string,
+    from: number,
+    to: number,
+    signal: AbortSignal,
+  ) {
+    const logs = z.array(logSchema).parse(
+      await this.request(
+        'eth_getLogs',
+        [
+          {
+            address,
+            topics: [topic],
+            fromBlock: '0x' + from.toString(16),
+            toBlock: '0x' + to.toString(16),
+          },
+        ],
+        signal,
+      ),
+    );
+    if (
+      logs.some(
+        (log) =>
+          log.address !== address ||
+          log.topics[0] !== topic ||
+          log.blockNumber < from ||
+          log.blockNumber > to,
+      )
+    ) {
+      throw new ChainChanged(
+        'RPC returned logs outside the requested event range',
+      );
+    }
+    return logs;
+  }
+
   async runtimeCode(contract: string, signal: AbortSignal) {
     return z
       .string()

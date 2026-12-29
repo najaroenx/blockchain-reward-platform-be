@@ -25,6 +25,11 @@ const schema = z
       .optional(),
     COUPON_CONTRACT_ADDRESS: address.optional(),
     THB_CONTRACT_ADDRESS: address.optional(),
+    APP_ENV: z.string().optional(),
+    INDEXER_POINT_TYPES_ENABLED: z.enum(['true', 'false']).default('false'),
+    POINT_FACTORY_ADDRESS: address.optional(),
+    POINT_CHAIN_ID: z.coerce.number().int().positive().optional(),
+    POINT_RPC_URL: z.string().optional(),
     INDEXER_THB_MINT_ENABLED: z.enum(['true', 'false']).default('false'),
     INDEXER_START_BLOCK: z.coerce.number().int().positive(),
     INDEXER_START_BLOCK_HASH: hash,
@@ -37,6 +42,20 @@ const schema = z
       .max(60_000)
       .default(1_000),
   })
+  .refine(
+    (s) =>
+      s.INDEXER_POINT_TYPES_ENABLED === 'false' ||
+      (s.APP_ENV !== 'production' &&
+        [1337, 31337].includes(s.CHAIN_ID) &&
+        s.POINT_CHAIN_ID === s.CHAIN_ID &&
+        s.POINT_RPC_URL === s.RPC_URL &&
+        !!s.POINT_FACTORY_ADDRESS),
+    {
+      path: ['INDEXER_POINT_TYPES_ENABLED'],
+      message:
+        'Point projection requires the same local chain, RPC and a Factory address',
+    },
+  )
   .refine(
     ({ INDEXER_MARKETPLACE_COUPON_ADDRESS, INDEXER_CONTRACT_ABI }) =>
       !INDEXER_MARKETPLACE_COUPON_ADDRESS ||
