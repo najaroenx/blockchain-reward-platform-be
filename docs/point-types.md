@@ -51,3 +51,18 @@ Run each test with a separate fresh migrated database. Start a local Hardhat nod
 - Set `TEST_POSTGRES_URL` and run `npm run test:e2e:worker -- --runInBand point-deploy-chain`.
 - Set `TEST_POINT_INDEXER_POSTGRES_URL` and run `npm run test:e2e:indexer -- --runInBand point-types`.
 - Run `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/test/sql/feat04_acceptance.sql` and inspect all verdicts.
+
+## Check readiness
+
+Use the same merchant session for `GET /api/v1/point-types`, `GET /api/v1/point-types/{pointTypeId}` and `GET /v1/operations/{operationId}`. An unknown or foreign point type returns 404. Check `readyToIssue` before offering issuance. Model D uses inventory delivery and does not support direct mintLot.
+
+| Creation operation | Point type | configurationStatus | readyToIssue |
+| --- | --- | --- | --- |
+| SUBMITTED | REQUESTED | NOT_DEPLOYED | false |
+| CHAIN_REVERTED | FAILED | NOT_DEPLOYED | false |
+| SUBMITTED | REQUESTED | PENDING | false |
+| MANUAL_REVIEW | REQUESTED | PENDING or MISMATCH | false |
+| FINALIZED | LIVE | VERIFIED | true unless the shared program has expired |
+| FINALIZED | RETIRED | VERIFIED | false |
+
+For the full HTTP journey use a fresh local database with `TEST_POSTGRES_URL` equal to `DATABASE_URL`. Set the local API signing key, test RPC, artifact and admission flag as above. Run `npm run test:e2e:api -- --runInBand point-lifecycle` on a separate disposable Hardhat node.

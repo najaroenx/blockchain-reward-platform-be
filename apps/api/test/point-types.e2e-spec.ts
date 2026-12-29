@@ -100,6 +100,10 @@ describe('Point types (e2e)', () => {
         await db.query('DELETE FROM operation WHERE actor_scope = ANY($1)', [
           scopes,
         ]);
+        await db.query(
+          'DELETE FROM point_type_chain WHERE point_type_id IN (SELECT id FROM point_type WHERE merchant_id = ANY($1))',
+          [merchantIds],
+        );
         await db.query('DELETE FROM point_type WHERE merchant_id = ANY($1)', [
           merchantIds,
         ]);
@@ -345,5 +349,154 @@ describe('Point types (e2e)', () => {
       .expect(204);
     const revoked = await submit(authorization).expect(403);
     expect(revoked.body.error.code).toBe('FORBIDDEN');
+  });
+
+  function get(url: string, authorization: string) {
+    return request(app.getHttpServer())
+      .get(url)
+      .set('Authorization', authorization);
+  }
+
+  it('documents both authenticated point type reads', () => {
+    const { paths } = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder().addBearerAuth().build(),
+    );
+    expect(paths[path]?.get?.security).toEqual([{ bearer: [] }]);
+    expect(paths[`${path}/{pointTypeId}`]?.get?.responses).toHaveProperty(
+      '404',
+    );
+  });
+
+  it('keeps deployment history separate from issuance readiness and scopes both reads to the merchant', async () => {
+    const owner = await bearer(active);
+    const outsider = await bearer(unprovisioned);
+    const reply = await submit(owner, randomUUID(), {
+      ...payload,
+      name: 'Lifecycle',
+      symbol: 'LIFE',
+    }).expect(202);
+    const { pointTypeId, operationId } = acceptedPointTypeSchema.parse(
+      reply.body,
+    );
+    const url = `${path}/${pointTypeId}`;
+    const history = String(reply.headers.location);
+    await request(app.getHttpServer()).get(path).expect(401);
+    const initial = await get(url, owner).expect(200);
+    expect(initial.body).toMatchObject({
+      pointTypeId,
+      operationId,
+      status: 'REQUESTED',
+      contractAddress: null,
+      configurationStatus: 'NOT_DEPLOYED',
+      readyToIssue: false,
+    });
+    expect((await get(path, owner).expect(200)).body.items).toContainEqual(
+      initial.body,
+    );
+    expect((await get(history, owner).expect(200)).body.status).toBe('PENDING');
+    await get(history, outsider).expect(404);
+    await get(path, outsider).expect(200, { items: [] });
+    const missing = await get(path + '/unknown', outsider).expect(404);
+    const foreign = await get(url, outsider).expect(404);
+    expect(foreign.body.error.code).toBe(missing.body.error.code);
+
+    const address = '0x' + randomBytes(20).toString('hex');
+    await db.query(
+      `INSERT INTO point_type_chain (point_type_id, contract_address, deployed_block, deployed_tx_hash)
+       VALUES ($1, $2, 10, '0x' || repeat('ab', 32))`,
+      [pointTypeId, address],
+    );
+    await db.query("UPDATE operation SET status='SUBMITTED' WHERE id=$1", [
+      operationId,
+    ]);
+    expect((await get(history, owner).expect(200)).body.status).toBe(
+      'SUBMITTED',
+    );
+    expect((await get(url, owner).expect(200)).body).toMatchObject({
+      status: 'REQUESTED',
+      contractAddress: address,
+      configurationStatus: 'PENDING',
+      readyToIssue: false,
+    });
+    await db.query(
+      `UPDATE point_type_chain SET business_model = 2, lot_policy = 'FEFO_ONLY',
+         configured_block = 11, configured_tx_hash = '0x' || repeat('cd', 32)
+       WHERE point_type_id = $1`,
+      [pointTypeId],
+    );
+    await db.query(
+      "UPDATE point_type SET status = 'LIVE', live_at = now() WHERE id = $1",
+      [pointTypeId],
+    );
+    for (const status of ['CONFIRMED', 'FINALIZED']) {
+      await db.query('UPDATE operation SET status = $2 WHERE id = $1', [
+        operationId,
+        status,
+      ]);
+    }
+    expect((await get(history, owner).expect(200)).body.status).toBe(
+      'FINALIZED',
+    );
+    const live = await get(url, owner).expect(200);
+    expect(live.body).toMatchObject({
+      status: 'LIVE',
+      readyToIssue: true,
+      configurationStatus: 'VERIFIED',
+    });
+    expect((await get(path, owner).expect(200)).body.items).toContainEqual(
+      live.body,
+    );
+    await get(history, outsider).expect(404);
+    await get(url, outsider).expect(404);
+    await get(path, outsider).expect(200, { items: [] });
+
+    await db.query(
+      "UPDATE point_type SET status = 'RETIRED', retired_at = now() WHERE id = $1",
+      [pointTypeId],
+    );
+    expect((await get(url, owner).expect(200)).body).toMatchObject({
+      status: 'RETIRED',
+      contractAddress: address,
+      retiredAt: expect.any(String),
+      readyToIssue: false,
+    });
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/logout')
+      .set('Authorization', owner)
+      .expect(204);
+    await get(url, owner).expect(403);
+  });
+
+  it('checks business settings and expiry before reporting readiness', async () => {
+    const owner = await bearer(active);
+    for (const [name, model, actual, policy, status, readyToIssue] of [
+      ['MISMATCH', 2, 3, 'USER_SELECT', 'MISMATCH', false],
+      ['EXPIRED', 1, 1, null, 'VERIFIED', false],
+      ['MODELFOUR', 4, 4, 'FEFO_ONLY', 'VERIFIED', true],
+    ] as const) {
+      const id = 'pt_' + randomUUID();
+      await db.query(
+        `INSERT INTO point_type(id, merchant_id, name, name_normalized, symbol, status, live_at,
+           business_model, lot_policy, program_start_at, program_expire_at)
+         VALUES ($1, $2, $3, lower($3), $3, 'LIVE', now(), $4, $5,
+           CASE WHEN $4::smallint = 1 THEN now() - interval '2 days' END,
+           CASE WHEN $4::smallint = 1 THEN now() - interval '1 day' END)`,
+        [id, active.merchantId, name, model, model === 1 ? null : 'FEFO_ONLY'],
+      );
+      await db.query(
+        `INSERT INTO point_type_chain (point_type_id, contract_address, deployed_block, deployed_tx_hash,
+           configured_block, configured_tx_hash, business_model, lot_policy, program_start_at, program_expire_at)
+         SELECT id, $2, 10, '0x' || repeat('ab', 32), 11, '0x' || repeat('cd', 32), $3, $4, program_start_at, program_expire_at
+         FROM point_type WHERE id = $1`,
+        [id, '0x' + randomBytes(20).toString('hex'), actual, policy],
+      );
+      expect(
+        (await get(path + '/' + id, owner).expect(200)).body,
+      ).toMatchObject({
+        configurationStatus: status,
+        readyToIssue,
+      });
+    }
   });
 });
