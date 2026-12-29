@@ -290,7 +290,12 @@ postgresSuite('Stack regression (local disposable PostgreSQL)', () => {
       .post('/api/v1/point-types')
       .set('Authorization', authorization)
       .set('Idempotency-Key', randomUUID())
-      .send({ name: 'Regression Points', symbol: 'REG', decimals: 18 })
+      .send({
+        name: 'Regression Points',
+        symbol: 'REG',
+        decimals: 18,
+        business: { model: 2, lotPolicy: 'FEFO_ONLY' },
+      })
       .expect(202);
     expect(accepted.body.status).toBe('REQUESTED');
     await request(app.getHttpServer())
@@ -302,6 +307,10 @@ postgresSuite('Stack regression (local disposable PostgreSQL)', () => {
       .set('Authorization', authorization)
       .expect(401);
 
+    await migrations.query(
+      'UPDATE point_type SET business_model = NULL, lot_policy = NULL WHERE id = $1',
+      [accepted.body.pointTypeId],
+    );
     const snapshot = () =>
       migrations.query(
         `SELECT to_jsonb(p) AS point_type, to_jsonb(o) AS operation,
@@ -311,7 +320,7 @@ postgresSuite('Stack regression (local disposable PostgreSQL)', () => {
          JOIN outbox b ON b.operation_id = o.id
          JOIN idempotency_key k ON k.operation_id = o.id
          JOIN operation_step s ON s.operation_id = o.id
-         JOIN operation_event e ON e.operation_id = o.id WHERE p.id = $1`,
+         JOIN operation_event e ON e.operation_id = o.id WHERE p.id = $1 ORDER BY s.step_index`,
         [accepted.body.pointTypeId],
       );
     // Later migrations sit on top of 0027, so revert them before testing it.
@@ -325,7 +334,7 @@ postgresSuite('Stack regression (local disposable PostgreSQL)', () => {
     }
 
     const before = await snapshot();
-    expect(before).toHaveLength(1);
+    expect(before).toHaveLength(2);
     await expect(migrations.undoLastMigration()).rejects.toThrow(
       /Cannot revert migration 0027: point type drafts without business configuration exist/,
     );
@@ -354,7 +363,7 @@ postgresSuite('Stack regression (local disposable PostgreSQL)', () => {
         ['PointTypeDraftBusiness1732600000027'],
       ),
     ).toHaveLength(0);
-    expect(await snapshot()).toHaveLength(1);
+    expect(await snapshot()).toHaveLength(2);
     expect(await migrations.runMigrations()).toHaveLength(newer.length + 1);
   }, 180_000);
 });
