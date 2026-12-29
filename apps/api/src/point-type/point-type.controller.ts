@@ -40,10 +40,11 @@ const requestExample = {
   name: 'Reward Points',
   symbol: 'RWD',
   decimals: pointDecimals,
+  business: { model: 2, lotPolicy: 'FEFO_ONLY' },
 };
 const businessProperty = {
   description:
-    'Optional owner configuration. Dates use UTC whole seconds. Drafts without business remain REQUESTED.',
+    'The Worker configures the Token after deployment. Model 1 requires UTC whole seconds and a future expiry.',
   oneOf: [
     {
       type: 'object',
@@ -92,7 +93,9 @@ export class PointTypeController {
   @Post()
   @HttpCode(202)
   @UseGuards(BearerAuthGuard)
-  @ApiOperation({ summary: 'Accept and queue a point type creation request' })
+  @ApiOperation({
+    summary: 'Queue deployment and automatic configuration under one operation',
+  })
   @ApiHeader({
     name: idempotencyKeyHeader,
     required: true,
@@ -102,7 +105,7 @@ export class PointTypeController {
     schema: {
       type: 'object',
       additionalProperties: false,
-      required: Object.keys(requestProperties),
+      required: [...Object.keys(requestProperties), 'business'],
       properties: { ...requestProperties, business: businessProperty },
       example: requestExample,
     },
@@ -182,7 +185,7 @@ export class PointTypeController {
         {
           code: 'VALIDATION_FAILED',
           message:
-            'Provide a valid name, symbol, decimals of 18 and a valid business if supplied.',
+            'Provide a valid name, symbol, decimals of 18 and a valid business configuration.',
         },
         400,
       );

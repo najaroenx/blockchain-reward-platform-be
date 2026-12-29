@@ -36,7 +36,7 @@
         "url": "{{baseUrl}}/api/v1/point-types",
         "body": {
           "mode": "raw",
-          "raw": "{\"name\": \"{{pointTypeName}}\", \"symbol\": \"{{pointTypeSymbol}}\", \"decimals\": 18}",
+          "raw": "{\"name\": \"{{pointTypeName}}\", \"symbol\": \"{{pointTypeSymbol}}\", \"business\": {\"model\": 2, \"lotPolicy\": \"FEFO_ONLY\"}, \"decimals\": 18}",
           "options": {
             "raw": {
               "language": "json"
@@ -103,7 +103,7 @@
         "url": "{{baseUrl}}/api/v1/point-types",
         "body": {
           "mode": "raw",
-          "raw": "{\"name\": \"{{pointTypeName}}\", \"symbol\": \"{{pointTypeSymbol}}\", \"decimals\": 18}",
+          "raw": "{\"name\": \"{{pointTypeName}}\", \"symbol\": \"{{pointTypeSymbol}}\", \"business\": {\"model\": 2, \"lotPolicy\": \"FEFO_ONLY\"}, \"decimals\": 18}",
           "options": {
             "raw": {
               "language": "json"
@@ -148,7 +148,7 @@
         "url": "{{baseUrl}}/api/v1/point-types",
         "body": {
           "mode": "raw",
-          "raw": "{\"name\": \"{{pointTypeName}}\", \"symbol\": \"{{otherPointTypeSymbol}}\", \"decimals\": 18}",
+          "raw": "{\"name\": \"{{pointTypeName}}\", \"symbol\": \"{{otherPointTypeSymbol}}\", \"business\": {\"model\": 2, \"lotPolicy\": \"FEFO_ONLY\"}, \"decimals\": 18}",
           "options": {
             "raw": {
               "language": "json"
@@ -190,7 +190,7 @@
         "url": "{{baseUrl}}/api/v1/point-types",
         "body": {
           "mode": "raw",
-          "raw": "{\"name\": \" {{pointTypeName}} \", \"symbol\": \"{{otherPointTypeSymbol}}\", \"decimals\": 18}",
+          "raw": "{\"name\": \" {{pointTypeName}} \", \"symbol\": \"{{otherPointTypeSymbol}}\", \"business\": {\"model\": 2, \"lotPolicy\": \"FEFO_ONLY\"}, \"decimals\": 18}",
           "options": {
             "raw": {
               "language": "json"
@@ -232,7 +232,7 @@
         "url": "{{baseUrl}}/api/v1/point-types",
         "body": {
           "mode": "raw",
-          "raw": "{\"name\": \"Other {{pointTypeName}}\", \"symbol\": \"{{pointTypeSymbol}}\", \"decimals\": 18}",
+          "raw": "{\"name\": \"Other {{pointTypeName}}\", \"symbol\": \"{{pointTypeSymbol}}\", \"business\": {\"model\": 2, \"lotPolicy\": \"FEFO_ONLY\"}, \"decimals\": 18}",
           "options": {
             "raw": {
               "language": "json"
@@ -274,7 +274,7 @@
         "url": "{{baseUrl}}/api/v1/point-types",
         "body": {
           "mode": "raw",
-          "raw": "{\"name\": \"{{pointTypeName}}\", \"symbol\": \"{{pointTypeSymbol}}\", \"decimals\": 0}",
+          "raw": "{\"name\": \"{{pointTypeName}}\", \"symbol\": \"{{pointTypeSymbol}}\", \"business\": {\"model\": 2, \"lotPolicy\": \"FEFO_ONLY\"}, \"decimals\": 0}",
           "options": {
             "raw": {
               "language": "json"

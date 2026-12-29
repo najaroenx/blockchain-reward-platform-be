@@ -221,6 +221,122 @@ suite('BE-0503b point projection on Hardhat and PostgreSQL', () => {
           )
         ).rowCount,
       ).toBe(4);
+      const mineFinal = async () => {
+        for (let i = 0; i < 12; i++) await provider.send('evm_mine', []);
+        await reader.pollOnce();
+      };
+      for (const id of ['DD', 'EE', 'FF']) {
+        await deploy(id);
+        await db.query(
+          "INSERT INTO operation_step(id,operation_id,step_index,name) VALUES('cfg_'||$1,$1,2,'configureBusiness')",
+          [id],
+        );
+      }
+      await mineFinal();
+      const results = async () =>
+        (
+          await db.query(
+            `SELECT o.id,o.status,s.status AS step,p.status AS point FROM operation o
+        JOIN operation_step s ON s.operation_id=o.id AND s.step_index=2
+        JOIN point_type p ON p.id=o.subject_id ORDER BY o.id`,
+          )
+        ).rows;
+      expect(await results()).toEqual(
+        ['DD', 'EE', 'FF'].map((id) => ({
+          id,
+          status: 'SUBMITTED',
+          step: 'PENDING',
+          point: 'REQUESTED',
+        })),
+      );
+      const sendConfig = async (id: string, revert: boolean, model = 2) => {
+        const address = (await mappings()).find(
+          (row) => row.point_type_id === id,
+        ).contract_address;
+        const point = new Contract(address, PointTokenAbi, owner);
+        const tx = await owner.populateTransaction({
+          to: address,
+          data: point.interface.encodeFunctionData('configureBusiness', [
+            model,
+            ZeroHash,
+          ]),
+          gasLimit: revert ? 25000 : 300000,
+        });
+        const raw = await owner.signTransaction(tx);
+        await db.query(
+          `UPDATE operation_step SET status='SUBMITTED',signer_address=$2,nonce=$3,raw_tx=$4,tx_hash=$5
+            WHERE operation_id=$1 AND step_index=2 AND status='PENDING'`,
+          [
+            id,
+            owner.address.toLowerCase(),
+            tx.nonce,
+            getBytes(raw),
+            keccak256(raw),
+          ],
+        );
+        await provider.broadcastTransaction(raw).catch((error) => {
+          if (!revert) throw error;
+        });
+        expect(
+          (await provider.getTransactionReceipt(keccak256(raw))).status,
+        ).toBe(revert ? 0 : 1);
+      };
+      await sendConfig('DD', true);
+      await sendConfig('EE', true);
+      await sendConfig('FF', false, 4);
+      await reader.pollOnce();
+      expect(
+        (await db.query('SELECT * FROM point_config_revert')).rowCount,
+      ).toBe(0);
+      await mineFinal();
+      expect(await results()).toEqual([
+        { id: 'DD', status: 'SUBMITTED', step: 'PENDING', point: 'REQUESTED' },
+        { id: 'EE', status: 'SUBMITTED', step: 'PENDING', point: 'REQUESTED' },
+        {
+          id: 'FF',
+          status: 'MANUAL_REVIEW',
+          step: 'FINALIZED',
+          point: 'REQUESTED',
+        },
+      ]);
+      expect(
+        (await db.query('SELECT * FROM point_config_revert')).rowCount,
+      ).toBe(2);
+      await sendConfig('DD', false);
+      await sendConfig('EE', true);
+      await mineFinal();
+      expect(await results()).toEqual([
+        { id: 'DD', status: 'FINALIZED', step: 'FINALIZED', point: 'LIVE' },
+        {
+          id: 'EE',
+          status: 'MANUAL_REVIEW',
+          step: 'CHAIN_REVERTED',
+          point: 'REQUESTED',
+        },
+        {
+          id: 'FF',
+          status: 'MANUAL_REVIEW',
+          step: 'FINALIZED',
+          point: 'REQUESTED',
+        },
+      ]);
+      expect(
+        (await db.query('SELECT * FROM point_config_revert')).rowCount,
+      ).toBe(3);
+      expect(
+        await new Contract(
+          address,
+          PointTokenFactoryAbi,
+          owner,
+        ).getDeployedTokensCount(),
+      ).toBe(5n);
+      const completed = await mappings();
+      await db.query(
+        "DELETE FROM point_type_chain WHERE point_type_id IN ('DD','EE','FF')",
+      );
+      await reader.pollOnce();
+      await reader.pollOnce();
+      expect(await mappings()).toEqual(completed);
     } finally {
       await lease?.onApplicationShutdown();
       await db.end();
