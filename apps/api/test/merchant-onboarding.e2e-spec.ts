@@ -1002,6 +1002,13 @@ describe('Merchant onboarding & GET projection (BE-0303a + BE-0304, PostgreSQL +
       [merchantA],
     );
     await db.query(
+      "UPDATE operation_step SET status = 'FINALIZED', finalized_at = now() WHERE tx_hash = $1",
+      [tx2],
+    );
+    await db.query("UPDATE operation SET status = 'CONFIRMED' WHERE id = $1", [
+      operationA,
+    ]);
+    await db.query(
       "UPDATE merchant SET status = 'ACTIVE', activated_at = now() WHERE id = $1",
       [merchantA],
     );
