@@ -16,7 +16,8 @@ interface MerchantFixture {
 
 const password = 'correct-horse-battery-staple';
 const path = '/api/v1/point-types';
-const payload = { name: 'Test Points', symbol: 'TP', decimals: 18 };
+const identity = { name: 'Test Points', symbol: 'TP', decimals: 18 };
+const payload = { ...identity, business: { model: 2, lotPolicy: 'FEFO_ONLY' } };
 
 function fixture(): MerchantFixture {
   const id = randomUUID();
@@ -209,21 +210,21 @@ describe('Point types (e2e)', () => {
          JOIN operation_event e ON e.operation_id = o.id
          JOIN outbox b ON b.operation_id = o.id
          JOIN idempotency_key k ON k.operation_id = o.id
-        WHERE p.merchant_id = $1`,
+        WHERE p.merchant_id = $1 ORDER BY s.step_index`,
       [active.merchantId],
     );
-    expect(rows).toEqual([
-      {
-        ...payload,
+    expect(rows).toEqual(
+      ['deployPointToken', 'configureBusiness'].map((step) => ({
+        ...identity,
         status: 'REQUESTED',
-        business_model: null,
+        business_model: 2,
         program_start_at: null,
         program_expire_at: null,
-        lot_policy: null,
+        lot_policy: 'FEFO_ONLY',
         operation_id: accepted.operationId,
         kind: 'POINT_TYPE_CREATE',
         operation_status: 'PENDING',
-        step: 'deployPointToken',
+        step,
         step_status: 'PENDING',
         actor: 'MERCHANT_ADMIN',
         topic: 'point-type.create.v1',
@@ -232,11 +233,12 @@ describe('Point types (e2e)', () => {
           merchantId: active.merchantId,
           name: payload.name,
           symbol: payload.symbol,
+          business: payload.business,
         },
         response_status: 202,
         response_body: accepted,
-      },
-    ]);
+      })),
+    );
 
     const reuse = await submit(authorization, key, {
       ...payload,
@@ -291,6 +293,15 @@ describe('Point types (e2e)', () => {
     );
     expect(invalidKey.body.error.code).toBe('IDEMPOTENCY_KEY_INVALID');
     for (const invalid of [
+      identity,
+      {
+        ...testPayload,
+        business: {
+          model: 1,
+          programStartAt: '2020-01-01T00:00:00Z',
+          programExpireAt: '2021-01-01T00:00:00Z',
+        },
+      },
       { ...testPayload, name: '   ' },
       { ...testPayload, symbol: 'vP' },
       { ...testPayload, decimals: 6 },
@@ -392,22 +403,15 @@ describe('Point types (e2e)', () => {
 
     const address = '0x' + randomBytes(20).toString('hex');
     await db.query(
-      `UPDATE point_type SET business_model = 2, lot_policy = 'FEFO_ONLY' WHERE id = $1`,
-      [pointTypeId],
-    );
-    await db.query(
       `INSERT INTO point_type_chain (point_type_id, contract_address, deployed_block, deployed_tx_hash)
        VALUES ($1, $2, 10, '0x' || repeat('ab', 32))`,
       [pointTypeId, address],
     );
-    for (const status of ['SUBMITTED', 'CONFIRMED', 'FINALIZED']) {
-      await db.query('UPDATE operation SET status = $2 WHERE id = $1', [
-        operationId,
-        status,
-      ]);
-    }
+    await db.query("UPDATE operation SET status='SUBMITTED' WHERE id=$1", [
+      operationId,
+    ]);
     expect((await get(history, owner).expect(200)).body.status).toBe(
-      'FINALIZED',
+      'SUBMITTED',
     );
     expect((await get(url, owner).expect(200)).body).toMatchObject({
       status: 'REQUESTED',
@@ -424,6 +428,15 @@ describe('Point types (e2e)', () => {
     await db.query(
       "UPDATE point_type SET status = 'LIVE', live_at = now() WHERE id = $1",
       [pointTypeId],
+    );
+    for (const status of ['CONFIRMED', 'FINALIZED']) {
+      await db.query('UPDATE operation SET status = $2 WHERE id = $1', [
+        operationId,
+        status,
+      ]);
+    }
+    expect((await get(history, owner).expect(200)).body.status).toBe(
+      'FINALIZED',
     );
     const live = await get(url, owner).expect(200);
     expect(live.body).toMatchObject({

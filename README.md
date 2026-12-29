@@ -217,7 +217,7 @@ Resolve point types awaiting business configuration before reverting migration
 
 ## สร้างสกุลแต้ม
 
-`POST /api/v1/point-types` รับ `name`, `symbol` และ `decimals: 18` โดยต้องใช้ access token ของผู้ดูแลร้านและ header `Idempotency-Key` เมื่อรับคำขอแล้ว API คืน `202 Accepted` พร้อม `operationId` และสถานะ `REQUESTED`
+`POST /api/v1/point-types` รับ `name`, `symbol`, `decimals: 18` และ `business` โดยต้องใช้ access token ของผู้ดูแลร้านและ header `Idempotency-Key` เมื่อรับคำขอแล้ว API คืน `202 Accepted` พร้อม `operationId` และสถานะ `REQUESTED` จากนั้น Worker จะสร้าง Token และตั้งค่าอัตโนมัติใน [operation เดียวกัน](docs/point-types.md)
 
 ## ลงขายและถอดรายการคูปองใน Marketplace
 

@@ -1,12 +1,7 @@
-import { PointTokenAbi, PointTokenFactoryAbi } from '@app/contracts';
+import { PointConfigurationWorker } from '../../worker/src/point-types/point-configuration.worker';
+import { PointTokenFactoryAbi } from '@app/contracts';
 import { Test, TestingModule } from '@nestjs/testing';
-import {
-  Contract,
-  ContractFactory,
-  JsonRpcProvider,
-  Wallet,
-  ZeroHash,
-} from 'ethers';
+import { ContractFactory, JsonRpcProvider, Wallet } from 'ethers';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -57,6 +52,7 @@ suite(
         new WorkerSettings(url, 30000),
       );
       let broadcaster: SignedStepBroadcaster;
+      let configuration: PointConfigurationWorker;
       let indexer: TestingModule;
       try {
         await app.init();
@@ -133,10 +129,9 @@ suite(
               .set('Authorization', auth)
               .expect(200)
           ).body;
-        const chain = await connectPointFactory({
-          ...env,
-          POINT_LOCAL_PRIVATE_KEY: owner.privateKey,
-        });
+        const workerEnv = { ...env, POINT_LOCAL_PRIVATE_KEY: owner.privateKey };
+        const chain = await connectPointFactory(workerEnv);
+        configuration = new PointConfigurationWorker(url, workerEnv);
         broadcaster = new SignedStepBroadcaster(
           url,
           chain,
@@ -165,23 +160,56 @@ suite(
           contractAddress: null,
           readyToIssue: false,
         });
+        expect(await configuration.runOnce()).toBe(false);
         const finalize = async () => {
           for (let i = 0; i < 12; i++) await provider.send('evm_mine', []);
           await reader.pollOnce();
         };
         await finalize();
-        expect((await operation()).status).toBe('FINALIZED');
+        expect(await operation()).toMatchObject({
+          operationId: created.body.operationId,
+          status: 'SUBMITTED',
+          terminal: false,
+          steps: [
+            { index: 1, name: 'deployPointToken', status: 'FINALIZED' },
+            {
+              index: 2,
+              name: 'configureBusiness',
+              status: 'PENDING',
+              txHash: null,
+            },
+          ],
+        });
         const draft = await detail();
         expect(draft).toMatchObject({
           status: 'REQUESTED',
           configurationStatus: 'PENDING',
           readyToIssue: false,
         });
-        const token = new Contract(draft.contractAddress, PointTokenAbi, owner);
-        await (await token.configureBusiness(2, ZeroHash)).wait();
+        expect(await configuration.runOnce()).toBe(true);
+        expect(await configuration.runOnce()).toBe(false);
+        const submitted = await operation();
+        expect(submitted.steps[1]).toMatchObject({
+          status: 'SUBMITTED',
+          txHash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
+        });
+        expect(submitted.steps[0].txHash).not.toEqual(
+          submitted.steps[1].txHash,
+        );
         await reader.pollOnce();
         expect(await detail()).toEqual(draft);
+        expect((await operation()).terminal).toBe(false);
         await finalize();
+        expect(await operation()).toMatchObject({
+          operationId: created.body.operationId,
+          status: 'FINALIZED',
+          terminal: true,
+          steps: submitted.steps.map((step) => ({
+            ...step,
+            status: 'FINALIZED',
+          })),
+        });
+        expect(await configuration.runOnce()).toBe(false);
         expect(await detail()).toMatchObject({
           status: 'LIVE',
           configurationStatus: 'VERIFIED',
@@ -205,6 +233,8 @@ suite(
         await reader.pollOnce();
         expect(await detail()).toEqual(before);
       } finally {
+        await configuration?.beforeApplicationShutdown();
+        await configuration?.onApplicationShutdown();
         await broadcaster?.beforeApplicationShutdown();
         await broadcaster?.onApplicationShutdown();
         await outbox.onApplicationShutdown();

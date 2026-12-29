@@ -1,4 +1,4 @@
-import { PointTokenFactoryAbi } from '@app/contracts';
+import { PointTokenFactoryAbi, PointTokenAbi } from '@app/contracts';
 import {
   Contract,
   ContractFactory,
@@ -17,6 +17,11 @@ import {
   pointTypeCreateKind,
   preparePointType,
 } from '../src/point-types/deploy-point-token';
+import { ReaderModule } from '../../indexer/src/reader/reader.module';
+import { ReaderService } from '../../indexer/src/reader/reader.service';
+import { Test, TestingModule } from '@nestjs/testing';
+import { PointConfigurationWorker } from '../src/point-types/point-configuration.worker';
+import { EvmOwnerChain } from '../src/infrastructure/evm-owner-chain';
 import { WorkerSettings } from '../src/runtime/settings';
 
 const rpc = process.env.TEST_POINT_RPC_URL;
@@ -35,10 +40,13 @@ suite('BE-0503a PointTokenFactory v3 on Hardhat and PostgreSQL', () => {
     const outbox = new PostgresOutboxRepository(new WorkerSettings(url, 30000));
     let chain: Awaited<ReturnType<typeof connectPointFactory>>;
     let broadcaster: SignedStepBroadcaster;
-    const step = async () =>
+    let indexer: TestingModule;
+    let config: PointConfigurationWorker;
+    const step = async (index = 1) =>
       (
         await db.query(
-          "SELECT nonce, raw_tx, tx_hash, status FROM operation_step WHERE operation_id='op_point'",
+          "SELECT nonce, raw_tx, tx_hash, status FROM operation_step WHERE operation_id='op_point' AND step_index=$1",
+          [index],
         )
       ).rows[0];
     try {
@@ -90,13 +98,13 @@ suite('BE-0503a PointTokenFactory v3 on Hardhat and PostgreSQL', () => {
         INSERT INTO merchant (id,name,status,activated_at) VALUES ('mch_point','Points','ACTIVE',now());
         INSERT INTO wallet (id,address,key_ref,owner_kind,owner_id,status,live_at)
           VALUES ('wal_point','0x'||repeat('a',40),'fixture','MERCHANT','mch_point','LIVE',now());
-        INSERT INTO point_type (id, merchant_id, name, name_normalized, symbol)
-          VALUES ('pt_test','mch_point','Loyalty','loyalty','LYT');
+        INSERT INTO point_type (id, merchant_id, name, name_normalized, symbol,business_model,lot_policy)
+          VALUES ('pt_test','mch_point','Loyalty','loyalty','LYT',3,'USER_SELECT');
         INSERT INTO operation (id,actor_scope,kind,subject_id,payload)
           VALUES ('op_point','merchant:mch_point','POINT_TYPE_CREATE','pt_test',
-            '{"pointTypeId":"pt_test","merchantId":"mch_point","name":"Loyalty","symbol":"LYT"}');
+            '{"pointTypeId":"pt_test","merchantId":"mch_point","name":"Loyalty","symbol":"LYT","business":{"model":3,"lotPolicy":"USER_SELECT"}}');
         INSERT INTO operation_step (id, operation_id, step_index, name)
-          VALUES ('st_point','op_point',1,'deployPointToken');
+          VALUES ('st_point','op_point',1,'deployPointToken'), ('st_config','op_point',2,'configureBusiness');
         INSERT INTO outbox (id,operation_id,topic,payload)
           SELECT 'obx_point',id,'point-type.create.v1',payload FROM operation WHERE id='op_point';`);
       const claim = () => outbox.claim([pointTypeCreateKind], 'test', 30000);
@@ -178,12 +186,77 @@ suite('BE-0503a PointTokenFactory v3 on Hardhat and PostgreSQL', () => {
       expect((await db.query('SELECT * FROM point_type_chain')).rowCount).toBe(
         0,
       );
+      const anchor = await deployed.deploymentTransaction().wait();
+      indexer = await Test.createTestingModule({
+        imports: [
+          ReaderModule.configure({
+            DATABASE_URL: url,
+            RPC_URL: rpc,
+            CHAIN_ID: env.POINT_CHAIN_ID,
+            INDEXER_CONTRACT_ADDRESS: address,
+            INDEXER_START_BLOCK: String(anchor.blockNumber),
+            INDEXER_START_BLOCK_HASH: anchor.blockHash,
+            INDEXER_BATCH_SIZE: '25',
+            INDEXER_POINT_TYPES_ENABLED: 'true',
+            POINT_CHAIN_ID: env.POINT_CHAIN_ID,
+            POINT_FACTORY_ADDRESS: address,
+            POINT_RPC_URL: rpc,
+          }),
+        ],
+      }).compile();
+      const reader = indexer.get(ReaderService);
+      config = new PointConfigurationWorker(url, env);
+      await reader.pollOnce();
+      expect(await config.runOnce()).toBe(false);
+      expect((await step(2)).raw_tx).toBeNull();
+      for (let i = 0; i < 12; i++) await provider.send('evm_mine', []);
+      await reader.pollOnce();
+      expect((await step()).status).toBe('FINALIZED');
+      const broadcast = EvmOwnerChain.prototype.broadcast;
+      jest
+        .spyOn(EvmOwnerChain.prototype, 'broadcast')
+        .mockImplementationOnce(async function (
+          this: EvmOwnerChain,
+          raw,
+          hash,
+        ) {
+          expect(await step(2)).toMatchObject({
+            raw_tx: raw,
+            tx_hash: hash,
+            status: 'PENDING',
+          });
+          await broadcast.call(this, raw, hash);
+          throw new Error('Lost configure receipt');
+        });
+      await expect(config.runOnce()).rejects.toThrow('Lost configure receipt');
+      jest.restoreAllMocks();
+      const persisted = await step(2);
+      expect(persisted).toMatchObject({ nonce: '2', status: 'PENDING' });
+      await config.onApplicationShutdown();
+      config = new PointConfigurationWorker(url, env);
+      expect(await config.runOnce()).toBe(true);
+      expect(await step(2)).toEqual({ ...persisted, status: 'SUBMITTED' });
+      expect(await config.runOnce()).toBe(false);
+      const point = new Contract(
+        await factory.deployedTokens(0),
+        PointTokenAbi,
+        provider,
+      );
+      expect(await point.business()).toBe(3n);
+      expect(await point.transferPolicy()).toBe(1n);
+      expect(
+        await point.queryFilter(point.filters.BusinessConfigured()),
+      ).toHaveLength(1);
+      expect(await factory.getDeployedTokensCount()).toBe(1n);
       console.info({
         chainId: env.POINT_CHAIN_ID,
         factory: address,
         txHash: signed.tx_hash,
       });
     } finally {
+      jest.restoreAllMocks();
+      await config?.onApplicationShutdown();
+      await indexer?.close();
       await broadcaster?.beforeApplicationShutdown();
       await broadcaster?.onApplicationShutdown();
       if (!broadcaster) chain?.close();

@@ -10,24 +10,24 @@ export const pointTypeCreateKind = 'POINT_TYPE_CREATE';
 const stepName = 'deployPointToken';
 const factory = new Interface(PointTokenFactoryAbi);
 
-export function connectPointFactory(env: NodeJS.ProcessEnv) {
+export function pointChainSettings(env: NodeJS.ProcessEnv) {
   if (
     env.APP_ENV === 'production' ||
     ![1337, 31337].includes(Number(env.POINT_CHAIN_ID))
   )
     throw new Error('Point deployment requires a local test chain.');
-  return EvmOwnerChain.connect(
-    {
-      ...env,
-      RPC_URL: env.POINT_RPC_URL,
-      CHAIN_ID: env.POINT_CHAIN_ID,
-      CONTRACT_ADDRESS: env.POINT_FACTORY_ADDRESS,
-      CONTRACT_RUNTIME_HASH: pointFactoryRuntimeHash,
-      LOCAL_PRIVATE_KEY: env.POINT_LOCAL_PRIVATE_KEY,
-    },
-    factory,
-    stepName,
-  );
+  return {
+    ...env,
+    RPC_URL: env.POINT_RPC_URL,
+    CHAIN_ID: env.POINT_CHAIN_ID,
+    CONTRACT_ADDRESS: env.POINT_FACTORY_ADDRESS,
+    CONTRACT_RUNTIME_HASH: pointFactoryRuntimeHash,
+    LOCAL_PRIVATE_KEY: env.POINT_LOCAL_PRIVATE_KEY,
+  };
+}
+
+export function connectPointFactory(env: NodeJS.ProcessEnv) {
+  return EvmOwnerChain.connect(pointChainSettings(env), factory, stepName);
 }
 
 const deployment = z.object({
