@@ -17,6 +17,7 @@
     "mergeNetSplitBlock": 0,
     "shanghaiTime": 0,
     "cancunTime": 0,
+    "zeroBaseFee": true,
     "qbft": {
       "blockperiodseconds": 2,
       "emptyblockperiodseconds": 2,

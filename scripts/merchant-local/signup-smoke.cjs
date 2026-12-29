@@ -2,17 +2,53 @@ const assert = require('node:assert/strict');
 const { createHash, randomUUID } = require('node:crypto');
 const { Client } = require('pg');
 
-const signupUrl = 'http://127.0.0.1:3000/api/v1/merchants';
+const apiOrigin = 'http://127.0.0.1:3000';
+const registerUrl = `${apiOrigin}/api/v1/auth/register`;
+const loginUrl = `${apiOrigin}/api/v1/auth/login`;
+const signupUrl = `${apiOrigin}/api/v1/merchants`;
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
-async function signup(body, key) {
+async function registerAndLogin(email, password, displayName) {
+  const reg = await fetch(registerUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, displayName }),
+    signal: AbortSignal.timeout(20000),
+  });
+  assert.equal(reg.status, 201, 'Expected HTTP 201 on /api/v1/auth/register');
+  const regBody = await reg.json();
+
+  const login = await fetch(loginUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+    signal: AbortSignal.timeout(20000),
+  });
+  assert.equal(login.status, 200, 'Expected HTTP 200 on /api/v1/auth/login');
+  const loginBody = await login.json();
+
+  return {
+    adminId: regBody.adminId,
+    accessToken: loginBody.accessToken,
+  };
+}
+
+async function signup(accessToken, body, key) {
   const response = await fetch(signupUrl, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      'Idempotency-Key': key,
+    },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(20000),
   });
-  return { status: response.status, body: await response.json() };
+  return {
+    status: response.status,
+    retryAfter: response.headers.get('retry-after'),
+    body: await response.json(),
+  };
 }
 
 async function expectOneQueuedSignup(scope, key, response) {
@@ -44,18 +80,18 @@ async function expectOneQueuedSignup(scope, key, response) {
 
 async function main() {
   const id = randomUUID();
-  const body = {
-    name: 'Local smoke ' + id,
-    admin: {
-      email: id + '@example.test',
-      password: 'local-fixture-password',
-      displayName: 'Smoke Test',
-    },
-  };
+  const { adminId, accessToken } = await registerAndLogin(
+    `${id}@example.test`,
+    'local-fixture-password',
+    'Smoke Test',
+  );
+  const body = { name: 'Local smoke ' + id };
   const key = randomUUID();
-  const scope = 'anon:' + sha256(body.admin.email);
+  const scope = 'merchant_admin:' + adminId;
   const reference = sha256(JSON.stringify([scope, key]));
-  const responses = await Promise.all(Array.from({ length: 20 }, () => signup(body, key)));
+  const responses = await Promise.all(
+    Array.from({ length: 20 }, () => signup(accessToken, body, key)),
+  );
   const first = responses.find(({ status }) => status === 201);
   assert.ok(first, 'Expected HTTP 201 for at least one request');
   for (const response of responses) {
@@ -63,18 +99,39 @@ async function main() {
       assert.deepEqual(response.body, first.body);
     } else {
       assert.deepEqual(
-        [response.status, response.body.error?.code],
-        [409, 'IDEMPOTENCY_KEY_IN_PROGRESS'],
+        [response.status, response.body.error?.code, response.retryAfter],
+        [409, 'IDEMPOTENCY_KEY_IN_PROGRESS', '1'],
       );
     }
   }
   assert.equal(first.body.status, 'PENDING');
+  assert.deepEqual(first.body.admin, { adminId });
+  assert.equal(first.body.wallet.ready, false);
   assert.equal(first.body.provisioning.status, 'PENDING');
 
-  const replay = await signup(body, key);
-  assert.deepEqual(replay, first);
-  const conflicting = await signup({ ...body, name: 'Changed ' + id }, key);
-  assert.deepEqual([conflicting.status, conflicting.body.error?.code], [409, 'IDEMPOTENCY_KEY_REUSED']);
+  const replay = await signup(accessToken, body, key);
+  assert.deepEqual(replay.body, first.body);
+  assert.equal(replay.status, 201);
+
+  const conflicting = await signup(
+    accessToken,
+    { name: 'Changed ' + id },
+    key,
+  );
+  assert.deepEqual(
+    [conflicting.status, conflicting.body.error?.code],
+    [409, 'IDEMPOTENCY_KEY_REUSED'],
+  );
+
+  const secondShop = await signup(
+    accessToken,
+    { name: 'Second ' + id },
+    randomUUID(),
+  );
+  assert.deepEqual(
+    [secondShop.status, secondShop.body.error?.code],
+    [409, 'ADMIN_ALREADY_HAS_MERCHANT'],
+  );
 
   const kms = await fetch('http://kms-local:4566/fixture/key-count/' + reference, {
     signal: AbortSignal.timeout(5000),
@@ -83,7 +140,7 @@ async function main() {
   assert.deepEqual(await kms.json(), { count: 1 });
   await expectOneQueuedSignup(scope, key, first.body);
   console.log('PASS 20 concurrent signups, one KMS key and one outbox entry');
-  console.log('PASS HTTP 201 replay and HTTP 409 for a changed payload');
+  console.log('PASS HTTP 201 replay and HTTP 409 for conflict / second merchant');
 }
 
 main().catch((error) => {

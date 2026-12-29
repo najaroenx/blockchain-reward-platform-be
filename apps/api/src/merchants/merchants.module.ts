@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { KMSClient } from '@aws-sdk/client-kms';
 import { ConfigService } from '@app/config';
 import { AuthModule } from '../auth/auth.module';
-import { Argon2PasswordHasher } from '../auth/infrastructure/hashing/argon2-password-hasher';
 import {
   IdempotencyInProgressException,
   IdempotencyKeyConflictException,
@@ -11,7 +10,7 @@ import { IdempotencyModule } from '../idempotency/idempotency.module';
 import { registerException } from '../common/http/exception-registry';
 import { GetMerchantUseCase } from './application/get-merchant.use-case';
 import {
-  AdminEmailConflictException,
+  AccountDisabledException,
   InvalidMerchantSignupException,
   MerchantAlreadyBoundException,
   MerchantNotFoundException,
@@ -24,7 +23,10 @@ import { WalletProvisionerPort } from './application/ports/wallet-provisioner.po
 import { KmsWalletProvisioner } from './infrastructure/kms-wallet-provisioner';
 import { LocalWalletProvisioner } from './infrastructure/local-wallet-provisioner';
 import { SqlMerchantRepository } from './infrastructure/sql-merchant-repository';
-import { MerchantsController } from './presentation/merchants.controller';
+import {
+  MerchantBearerAuthGuard,
+  MerchantsController,
+} from './presentation/merchants.controller';
 import { MerchantSignupRateLimit } from './presentation/merchant-signup-rate-limit';
 
 const walletProvisioner = Symbol('MERCHANT_WALLET_PROVISIONER');
@@ -35,13 +37,13 @@ registerException(
   'IDEMPOTENCY_KEY_REQUIRED',
 );
 registerException(InvalidMerchantSignupException, 400, 'VALIDATION_FAILED');
-registerException(AdminEmailConflictException, 409, 'EMAIL_TAKEN');
+registerException(AccountDisabledException, 403, 'ACCOUNT_DISABLED');
 registerException(
   MerchantAlreadyBoundException,
   409,
-  'MERCHANT_ALREADY_EXISTS',
+  'ADMIN_ALREADY_HAS_MERCHANT',
 );
-registerException(MerchantNotFoundException, 404, 'merchant_not_found');
+registerException(MerchantNotFoundException, 404, 'MERCHANT_NOT_FOUND');
 registerException(
   MerchantSignupUnavailableException,
   503,
@@ -69,7 +71,7 @@ registerException(
   providers: [
     SqlMerchantRepository,
     MerchantSignupRateLimit,
-    Argon2PasswordHasher,
+    MerchantBearerAuthGuard,
     {
       provide: walletProvisioner,
       useFactory: (config: ConfigService): WalletProvisionerPort | null => {
@@ -89,9 +91,8 @@ registerException(
       useFactory: (
         repository: SqlMerchantRepository,
         wallets: WalletProvisionerPort | null,
-        hasher: Argon2PasswordHasher,
-      ) => new OnboardMerchantUseCase(repository, wallets, hasher),
-      inject: [SqlMerchantRepository, walletProvisioner, Argon2PasswordHasher],
+      ) => new OnboardMerchantUseCase(repository, wallets),
+      inject: [SqlMerchantRepository, walletProvisioner],
     },
     {
       provide: GetMerchantUseCase,

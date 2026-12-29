@@ -1,54 +1,39 @@
 import { Injectable } from '@nestjs/common';
+import { IdempotencyKeyEntity, MerchantAdminEntity } from '@app/database';
+import { DataSource, EntityManager, QueryFailedError } from 'typeorm';
 import {
-  IdempotencyKeyEntity,
-  MerchantAdminEntity,
-  MerchantEntity,
-  OperationEntity,
-  OperationStepEntity,
-  OutboxEntity,
-  WalletEntity,
-} from '@app/database';
-import { DataSource, EntityManager, IsNull, QueryFailedError } from 'typeorm';
-import { InvalidAdminSessionException } from '../../auth/application/exceptions/auth.exceptions';
+  InvalidAdminSessionException,
+  RoleForbiddenException,
+} from '../../auth/application/exceptions/auth.exceptions';
+import { VerifiedToken } from '../../auth/application/ports/token-verifier.port';
+import { AdminSessionAuthorizer } from '../../auth/infrastructure/admin-session-authorizer';
+import { ActorKind } from '../../common/domain/enums';
 import {
   IdempotencyInProgressException,
   IdempotencyKeyConflictException,
 } from '../../idempotency/idempotency.exceptions';
 import { IdempotencyService } from '../../idempotency/idempotency.service';
 import {
-  AdminEmailConflictException,
+  AccountDisabledException,
   MerchantAlreadyBoundException,
   MerchantSignupUnavailableException,
 } from '../application/exceptions/merchant.exceptions';
 import {
-  AuthenticatedAdminSession,
-  BindMerchantWrite,
+  AdminSessionLookup,
+  AdmitMerchantWrite,
+  AuthorizedMerchantViewer,
   MerchantRepositoryPort,
   MerchantSignupStore,
   MerchantView,
-  OnboardMerchantWrite,
   SavedMerchantSignup,
 } from '../application/ports/merchant-repository.port';
-
-const UNIQUE_VIOLATION = '23505';
-
-function isDuplicateAdminEmail(error: unknown): boolean {
-  if (!(error instanceof QueryFailedError)) return false;
-  const driverError = error.driverError as {
-    code?: string;
-    constraint?: string;
-  };
-  return (
-    driverError.code === UNIQUE_VIOLATION &&
-    driverError.constraint === 'merchant_admin_email_normalized_key'
-  );
-}
 
 @Injectable()
 export class SqlMerchantRepository implements MerchantRepositoryPort {
   constructor(
     private readonly dataSource: DataSource,
     private readonly idempotency: IdempotencyService,
+    private readonly sessionAuthorizer: AdminSessionAuthorizer,
   ) {}
 
   async withSignupLock<T>(
@@ -66,19 +51,14 @@ export class SqlMerchantRepository implements MerchantRepositoryPort {
       acquired = lock.acquired;
       if (!acquired) {
         throw new IdempotencyInProgressException(
-          'A signup for this email is still in progress.',
+          'This request is still in progress.',
         );
       }
       return await work({
+        inspectAdminSession: (adminId, sessionId) =>
+          this.inspectAdminSession(adminId, sessionId, runner.manager),
         findSignup: (key) => this.findSignup(scope, key, runner.manager),
-        hasAdminEmail: (email) =>
-          runner.manager
-            .getRepository(MerchantAdminEntity)
-            .existsBy({ emailNormalized: email }),
-        onboard: (input) => this.onboard(input, runner.manager),
-        findAuthenticatedAdmin: (adminId, sessionId) =>
-          this.findAuthenticatedAdmin(adminId, sessionId, runner.manager),
-        bindMerchant: (input) => this.bindMerchant(input, runner.manager),
+        admitMerchant: (input) => this.admitMerchant(input, runner.manager),
       });
     } catch (error) {
       if (!(error instanceof QueryFailedError)) throw error;
@@ -97,29 +77,47 @@ export class SqlMerchantRepository implements MerchantRepositoryPort {
     }
   }
 
-  private async findAuthenticatedAdmin(
+  private async inspectAdminSession(
     adminId: string,
     sessionId: string,
     manager: EntityManager,
-  ): Promise<AuthenticatedAdminSession | null> {
+  ): Promise<AdminSessionLookup> {
     const [row] = await manager.query<
-      Array<{ id: string; email: string; merchant_id: string | null }>
+      Array<{
+        admin_id: string;
+        merchant_id: string | null;
+        disabled_at: Date | null;
+        session_live: boolean;
+      }>
     >(
-      `SELECT a.id, a.email, a.merchant_id
+      `SELECT a.id AS admin_id,
+              a.merchant_id,
+              a.disabled_at,
+              (
+                s.id IS NOT NULL
+                AND s.revoked_at IS NULL
+                AND s.expires_at > clock_timestamp()
+              ) AS session_live
          FROM merchant_admin a
-         JOIN auth_session s ON s.merchant_admin_id = a.id
-        WHERE a.id = $1
-          AND s.id = $2
+         LEFT JOIN auth_session s
+           ON s.id = $2
+          AND s.merchant_admin_id = a.id
           AND s.subject_kind = 'MERCHANT_ADMIN'
-          AND a.disabled_at IS NULL
-          AND s.revoked_at IS NULL
-          AND s.expires_at > clock_timestamp()`,
+        WHERE a.id = $1`,
       [adminId, sessionId],
     );
-    if (!row) return null;
+    if (!row) {
+      return { status: 'MISSING_OR_INVALID_SESSION' };
+    }
+    if (row.disabled_at !== null) {
+      return { status: 'DISABLED' };
+    }
+    if (!row.session_live) {
+      return { status: 'MISSING_OR_INVALID_SESSION' };
+    }
     return {
-      adminId: row.id,
-      email: row.email,
+      status: 'LIVE',
+      adminId: row.admin_id,
       merchantId: row.merchant_id ?? null,
     };
   }
@@ -132,13 +130,18 @@ export class SqlMerchantRepository implements MerchantRepositoryPort {
     const saved = await manager
       .getRepository(IdempotencyKeyEntity)
       .findOneBy({ scope, key });
-    return saved ? this.savedSignup(saved, manager) : null;
+    if (!saved) return null;
+    return {
+      fingerprint: saved.fingerprint,
+      responseStatus: saved.responseStatus,
+      responseBody: saved.responseBody,
+    };
   }
 
-  private async onboard(
-    input: OnboardMerchantWrite,
+  private async admitMerchant(
+    input: AdmitMerchantWrite,
     connection: EntityManager,
-  ): Promise<void> {
+  ): Promise<{ httpStatus: number; body: Record<string, unknown> }> {
     return connection
       .transaction(async (manager) => {
         const existing = await this.idempotency.reserve(
@@ -149,110 +152,145 @@ export class SqlMerchantRepository implements MerchantRepositoryPort {
           manager,
         );
         if (existing) {
-          throw new IdempotencyInProgressException('Retry the signup request.');
+          if (existing.responseBody === null) {
+            throw new IdempotencyInProgressException(
+              'This request is still in progress.',
+            );
+          }
+          if (existing.responseStatus !== 201) {
+            throw new MerchantSignupUnavailableException();
+          }
+          return {
+            httpStatus: existing.responseStatus,
+            body: existing.responseBody,
+          };
         }
 
-        await this.insertMerchantRows(manager, input);
-
-        await this.idempotency.complete(
-          input.scope,
-          input.idempotencyKey,
-          input.responseStatus,
-          input.responseBody,
-          manager,
-          input.operationId,
-        );
-      })
-      .catch((error: unknown) => {
-        if (
-          error instanceof IdempotencyInProgressException ||
-          error instanceof IdempotencyKeyConflictException
-        ) {
-          throw error;
-        }
-        if (isDuplicateAdminEmail(error)) {
-          throw new AdminEmailConflictException(
-            'That email is already registered.',
+        if (input.wallet !== null && input.responseBody !== null) {
+          const wallet = input.wallet;
+          const kmsKeyRef = wallet.keyRef.startsWith('kms://')
+            ? wallet.keyRef
+            : null;
+          const payloadJson = JSON.stringify({
+            merchantId: input.merchantId,
+            walletAddress: wallet.address,
+          });
+          const bound = await manager.query<Array<{ id: string }>>(
+            `WITH actor AS (
+               SELECT set_config('app.operation_actor', 'MERCHANT_ADMIN', true)
+             ),
+             locked_adm AS (
+               SELECT id
+                 FROM merchant_admin
+                WHERE id = $4
+                  AND merchant_id IS NULL
+                  AND disabled_at IS NULL
+                  FOR UPDATE
+             ),
+             ins_mch AS (
+               INSERT INTO merchant (id, name, status, created_at, activated_at)
+               SELECT $1, $2, 'PENDING', $3, NULL
+                 FROM locked_adm
+            RETURNING id
+             ),
+             upd_adm AS (
+               UPDATE merchant_admin a
+                  SET merchant_id = m.id
+                 FROM ins_mch m
+                WHERE a.id = $4
+            RETURNING a.id
+             ),
+             ins_wallet AS (
+               INSERT INTO wallet
+                 (id, address, key_ref, owner_kind, owner_id, created_at, kms_key_ref, status, live_at)
+               SELECT $5, $6, $7, 'MERCHANT', $1, $3, $8, 'REQUESTED', NULL
+                 FROM actor, upd_adm
+             ),
+             ins_op AS (
+               INSERT INTO operation
+                 (id, actor_scope, kind, status, subject_id, payload, error_note, created_at, finalized_at)
+               SELECT $9, $10, 'MERCHANT_PROVISION', 'PENDING', $1, $11::json, NULL, $3, NULL
+                 FROM actor, upd_adm
+             ),
+             ins_steps AS (
+               INSERT INTO operation_step
+                 (id, operation_id, step_index, name, recipient_count, status, mint_count)
+               SELECT v.step_id, $9, v.step_index, v.step_name, 1, 'PENDING', 1
+                 FROM upd_adm
+                 CROSS JOIN (
+                   VALUES
+                     ($12::text, 1, 'whitelistMerchant'::text),
+                     ($13::text, 2, 'setApprovalForAll'::text)
+                 ) AS v(step_id, step_index, step_name)
+             ),
+             ins_outbox AS (
+               INSERT INTO outbox (id, operation_id, topic, payload, created_at, sent_at)
+               SELECT $14, $9, 'merchant.provision.v1', $11::json, $3, NULL
+                 FROM upd_adm
+             ),
+             upd_idem AS (
+               UPDATE idempotency_key
+                  SET response_status = $15,
+                      response_body = $16::json,
+                      operation_id = $9
+                 FROM upd_adm
+                WHERE scope = $17 AND key = $18
+             )
+             SELECT id FROM upd_adm`,
+            [
+              input.merchantId,
+              input.merchantName,
+              input.createdAt,
+              input.adminId,
+              wallet.id,
+              wallet.address,
+              wallet.keyRef,
+              kmsKeyRef,
+              input.operationId,
+              `merchant:${input.merchantId}`,
+              payloadJson,
+              `${input.operationId}_s1`,
+              `${input.operationId}_s2`,
+              input.outboxId,
+              input.responseStatus,
+              JSON.stringify(input.responseBody),
+              input.scope,
+              input.idempotencyKey,
+            ],
           );
-        }
-        throw new MerchantSignupUnavailableException(error);
-      });
-  }
-
-  private async bindMerchant(
-    input: BindMerchantWrite,
-    connection: EntityManager,
-  ): Promise<void> {
-    return connection
-      .transaction(async (manager) => {
-        const existing = await this.idempotency.reserve(
-          input.scope,
-          input.idempotencyKey,
-          input.fingerprint,
-          input.idempotencyExpiresAt,
-          manager,
-        );
-        if (existing) {
-          throw new IdempotencyInProgressException('Retry the signup request.');
+          if (bound.length === 1) {
+            return {
+              httpStatus: input.responseStatus,
+              body: input.responseBody,
+            };
+          }
         }
 
-        await manager.query(
-          "SELECT set_config('app.operation_actor', 'MERCHANT_ADMIN', true)",
-        );
-
-        await manager.insert(MerchantEntity, {
-          id: input.merchantId,
-          name: input.merchantName,
-          status: 'PENDING',
-          createdAt: input.createdAt,
-          activatedAt: null,
-        });
-
-        const updated = await manager.getRepository(MerchantAdminEntity).update(
-          {
-            id: input.adminId,
-            merchantId: IsNull(),
-            disabledAt: IsNull(),
-          },
-          { merchantId: input.merchantId },
-        );
-        if (updated.affected !== 1) {
-          const current = await manager
-            .getRepository(MerchantAdminEntity)
-            .findOne({
-              select: { merchantId: true, disabledAt: true },
-              where: { id: input.adminId },
-            });
-          if (!current || current.disabledAt !== null) {
-            throw new InvalidAdminSessionException();
-          }
-          if (current.merchantId !== null) {
-            throw new MerchantAlreadyBoundException();
-          }
+        const current = await manager
+          .getRepository(MerchantAdminEntity)
+          .findOne({
+            select: { merchantId: true, disabledAt: true },
+            where: { id: input.adminId },
+          });
+        if (!current) {
           throw new InvalidAdminSessionException();
         }
-
-        await this.insertProvisioningRows(
-          manager,
-          input,
-          `merchant:${input.merchantId}`,
-        );
-
-        await this.idempotency.complete(
-          input.scope,
-          input.idempotencyKey,
-          input.responseStatus,
-          input.responseBody,
-          manager,
-          input.operationId,
-        );
+        if (current.disabledAt !== null) {
+          throw new AccountDisabledException();
+        }
+        if (current.merchantId !== null) {
+          throw new MerchantAlreadyBoundException();
+        }
+        throw new MerchantSignupUnavailableException();
       })
       .catch((error: unknown) => {
         if (
           error instanceof IdempotencyInProgressException ||
           error instanceof IdempotencyKeyConflictException ||
           error instanceof InvalidAdminSessionException ||
-          error instanceof MerchantAlreadyBoundException
+          error instanceof AccountDisabledException ||
+          error instanceof MerchantAlreadyBoundException ||
+          error instanceof MerchantSignupUnavailableException
         ) {
           throw error;
         }
@@ -260,156 +298,85 @@ export class SqlMerchantRepository implements MerchantRepositoryPort {
       });
   }
 
-  private async savedSignup(
-    saved: IdempotencyKeyEntity,
-    manager: EntityManager,
-  ): Promise<SavedMerchantSignup> {
-    const merchantId = saved.responseBody?.merchantId;
-    const admin = saved.responseBody?.admin;
-    const adminId =
-      admin && typeof admin === 'object' && 'adminId' in admin
-        ? admin.adminId
-        : undefined;
-    const row =
-      typeof adminId === 'string' && typeof merchantId === 'string'
-        ? await manager.getRepository(MerchantAdminEntity).findOne({
-            select: { passwordHash: true },
-            where: { id: adminId, merchantId },
-          })
-        : null;
+  async authorizeViewer(
+    identity: VerifiedToken,
+  ): Promise<AuthorizedMerchantViewer> {
+    if (identity.subject.kind === ActorKind.CUSTOMER) {
+      throw new RoleForbiddenException();
+    }
+    if (identity.subject.kind === ActorKind.PLATFORM_ADMIN) {
+      await this.sessionAuthorizer.requireLiveSession(
+        this.dataSource.manager,
+        identity,
+      );
+      return { kind: 'PLATFORM_ADMIN' };
+    }
+    if (identity.subject.kind !== ActorKind.MERCHANT_ADMIN) {
+      throw new InvalidAdminSessionException();
+    }
+    const lookup = await this.inspectAdminSession(
+      identity.subject.id,
+      identity.sessionId,
+      this.dataSource.manager,
+    );
+    if (lookup.status !== 'LIVE') {
+      throw new InvalidAdminSessionException();
+    }
+    if (
+      identity.subject.merchantId !== undefined &&
+      identity.subject.merchantId !== null &&
+      lookup.merchantId !== identity.subject.merchantId
+    ) {
+      throw new InvalidAdminSessionException();
+    }
     return {
-      fingerprint: saved.fingerprint,
-      responseStatus: saved.responseStatus,
-      responseBody: saved.responseBody,
-      adminPasswordHash: row?.passwordHash ?? null,
+      kind: 'MERCHANT_ADMIN',
+      merchantId: lookup.merchantId,
     };
-  }
-
-  private async insertMerchantRows(
-    manager: EntityManager,
-    input: OnboardMerchantWrite,
-  ): Promise<void> {
-    await manager.insert(MerchantEntity, {
-      id: input.merchantId,
-      name: input.merchantName,
-      status: 'PENDING',
-      createdAt: input.createdAt,
-      activatedAt: null,
-    });
-
-    await manager.insert(MerchantAdminEntity, {
-      id: input.adminId,
-      merchantId: input.merchantId,
-      email: input.adminEmail,
-      emailNormalized: input.adminEmailNormalized,
-      passwordHash: input.adminPasswordHash,
-      displayName: input.adminDisplayName,
-      disabledAt: null,
-      createdAt: input.createdAt,
-      lastLoginAt: null,
-    });
-
-    await this.insertProvisioningRows(manager, input, input.scope);
-  }
-
-  private async insertProvisioningRows(
-    manager: EntityManager,
-    input: BindMerchantWrite,
-    actorScope: string,
-  ): Promise<void> {
-    await manager.insert(WalletEntity, {
-      id: input.walletId,
-      address: input.walletAddress,
-      keyRef: input.walletKeyRef,
-      ownerKind: 'MERCHANT',
-      ownerId: input.merchantId,
-      createdAt: input.createdAt,
-      kmsKeyRef: input.walletKeyRef.startsWith('kms://')
-        ? input.walletKeyRef
-        : null,
-      status: 'REQUESTED',
-      liveAt: null,
-    });
-
-    const payload = {
-      merchantId: input.merchantId,
-      walletAddress: input.walletAddress,
-    };
-    await manager.insert(OperationEntity, {
-      id: input.operationId,
-      actorScope,
-      kind: 'MERCHANT_PROVISION',
-      status: 'PENDING',
-      subjectId: input.merchantId,
-      payload,
-      errorNote: null,
-      createdAt: input.createdAt,
-      finalizedAt: null,
-    });
-
-    await manager.insert(OperationStepEntity, [
-      {
-        id: `${input.operationId}_s1`,
-        operationId: input.operationId,
-        stepIndex: 1,
-        name: 'whitelistMerchant',
-        recipientCount: 1,
-        signerAddress: null,
-        nonce: null,
-        rawTx: null,
-        txHash: null,
-        status: 'PENDING',
-        submittedAt: null,
-        confirmedAt: null,
-        finalizedAt: null,
-        mintCount: 1,
-      },
-      {
-        id: `${input.operationId}_s2`,
-        operationId: input.operationId,
-        stepIndex: 2,
-        name: 'setApprovalForAll',
-        recipientCount: 1,
-        signerAddress: null,
-        nonce: null,
-        rawTx: null,
-        txHash: null,
-        status: 'PENDING',
-        submittedAt: null,
-        confirmedAt: null,
-        finalizedAt: null,
-        mintCount: 1,
-      },
-    ]);
-
-    await manager.insert(OutboxEntity, {
-      id: input.outboxId,
-      operationId: input.operationId,
-      topic: 'merchant.provision.v1',
-      payload,
-      createdAt: input.createdAt,
-      sentAt: null,
-    });
   }
 
   async findById(merchantId: string): Promise<MerchantView | null> {
-    const merchant = await this.dataSource
-      .getRepository(MerchantEntity)
-      .findOneBy({ id: merchantId });
-    if (!merchant) return null;
-
-    const wallet = await this.dataSource
-      .getRepository(WalletEntity)
-      .findOneBy({ ownerKind: 'MERCHANT', ownerId: merchantId });
+    const [row] = await this.dataSource.query<
+      Array<{
+        merchantId: string;
+        name: string;
+        status: string;
+        createdAt: Date;
+        activatedAt: Date | null;
+        walletAddress: string | null;
+        walletReady: boolean | null;
+      }>
+    >(
+      `SELECT m.id AS "merchantId",
+              m.name,
+              m.status,
+              m.created_at AS "createdAt",
+              m.activated_at AS "activatedAt",
+              w.address AS "walletAddress",
+              (w.status = 'LIVE') AS "walletReady"
+         FROM merchant m
+         LEFT JOIN wallet w
+           ON w.owner_kind = 'MERCHANT'
+          AND w.owner_id = m.id
+        WHERE m.id = $1`,
+      [merchantId],
+    );
+    if (!row) return null;
 
     return {
-      merchantId: merchant.id,
-      name: merchant.name,
-      status: merchant.status,
-      createdAt: merchant.createdAt,
-      activatedAt: merchant.activatedAt,
-      walletAddress: wallet?.address ?? null,
-      walletReady: wallet?.status === 'LIVE',
+      merchantId: row.merchantId,
+      name: row.name,
+      status: row.status,
+      createdAt:
+        row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt),
+      activatedAt:
+        row.activatedAt === null
+          ? null
+          : row.activatedAt instanceof Date
+          ? row.activatedAt
+          : new Date(row.activatedAt),
+      walletAddress: row.walletAddress ?? null,
+      walletReady: Boolean(row.walletReady),
     };
   }
 }
