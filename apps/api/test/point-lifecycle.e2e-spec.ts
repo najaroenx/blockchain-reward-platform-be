@@ -187,6 +187,23 @@ suite(
           configurationStatus: 'VERIFIED',
           readyToIssue: true,
         });
+        const id = created.body.pointTypeId;
+        const retired = await http
+          .post(path + '/' + id + '/retire')
+          .set('Authorization', auth)
+          .expect(200);
+        const before = await detail();
+        expect(before).toMatchObject({
+          status: 'RETIRED',
+          retiredAt: retired.body.retiredAt,
+          readyToIssue: false,
+        });
+        await db.query('DELETE FROM point_type_chain WHERE point_type_id=$1', [
+          id,
+        ]);
+        await reader.pollOnce();
+        await reader.pollOnce();
+        expect(await detail()).toEqual(before);
       } finally {
         await broadcaster?.beforeApplicationShutdown();
         await broadcaster?.onApplicationShutdown();

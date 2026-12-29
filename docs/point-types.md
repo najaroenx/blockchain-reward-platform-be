@@ -48,3 +48,11 @@ Use the same merchant session for `GET /api/v1/point-types`, `GET /api/v1/point-
 | FINALIZED | RETIRED | VERIFIED | false |
 
 For the full HTTP journey use a fresh local database with `TEST_POSTGRES_URL` equal to `DATABASE_URL`. Set the local API signing key, test RPC, artifact and admission flag as above. Run `npm run test:e2e:api -- --runInBand point-lifecycle` on a separate disposable Hardhat node.
+
+## Retire a point type
+
+An active administrator of the owning merchant can call `POST /api/v1/point-types/{pointTypeId}/retire`. The first successful request locks the LIVE row and records retiredAt. Retries return the same timestamp. Pending and failed requests return 409 POINT_TYPE_NOT_LIVE. Unknown or foreign IDs return 404.
+
+Migration 0042 serializes retirement with inserts and signed transaction writes for mint, mintLot, mintInventory and sendToCustomer. The operation identifies its point type through payload.pointTypeId or subject_id and uses the merchant actor scope. THB and coupon mint operations keep their own authorization.
+
+A queued unsigned step cannot persist signed bytes after retirement. If signing commits first, the signed transaction can still settle. Keep tracking it by hash. Customer balances and their program or lot expiry remain unchanged. This repository has no point issuance Worker yet. A future signer must validate the target token and method against the authorized step before signing. Direct calls by the on-chain owner remain possible.

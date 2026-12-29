@@ -2,7 +2,7 @@
 -- FEAT-04 · Create Point Type · acceptance สำหรับ blockchain-reward-platform-be
 --
 -- ต้นฉบับ : blockchain-reward-platform/reference/feat-04/tests/acceptance.sql (17 ข้อ)
--- schema  : migrations 0002 → 0006_feat04_point_type
+-- schema  : migrations 0002 → 0042_point_retirement
 --
 -- รัน (Postgres ใน docker):
 --   docker exec -i blockchain-reward-platform-be-postgres-1 \
@@ -405,6 +405,42 @@ BEGIN
     CASE WHEN bad IS NULL THEN 'PASS' ELSE 'FAIL' END,
     CASE WHEN bad IS NOT NULL THEN 'คอลัมน์ที่มาจากร้าน: ' || bad END);
 END $$;
+
+-- T18 · การเลิกใช้ปิดการออกใหม่และการลงนามงานค้าง แต่คงยอดตามวันหมดอายุเดิม
+INSERT INTO point_lot (point_type_id, lot_key, start_at, expire_at)
+VALUES ('acc_pt_1', '1', now() - interval '1 day', now() + interval '1 day');
+INSERT INTO point_lot_balance (point_type_id, holder_kind, holder_id, lot_key, amount)
+VALUES ('acc_pt_1', 'CUSTOMER', 'acc_holder', '1', '70');
+
+INSERT INTO operation (id, actor_scope, kind, subject_id, payload)
+VALUES ('acc_delivery', 'merchant:acc_mch_ok', 'POINT_TRANSFER', 'acc_pt_1', '{"pointTypeId":"acc_pt_1"}');
+INSERT INTO outbox (id,operation_id,topic,payload)
+VALUES ('acc_delivery_job','acc_delivery','point.transfer.v1','{}');
+INSERT INTO operation_step (id, operation_id, step_index, name)
+VALUES ('acc_queued', 'acc_delivery', 1, 'sendToCustomer');
+UPDATE point_type SET status='RETIRED', retired_at=now() WHERE id='acc_pt_1';
+
+SELECT pg_temp.rec_checks('T18', 'ปิดการออกแต้มใหม่และคงสิทธิ์ใช้ยอดเดิมจนหมดอายุ',
+  pg_temp.try_reject($q$ UPDATE operation_step SET raw_tx=decode('01','hex') WHERE id='acc_queued' $q$,
+    '23514','operation_step',NULL,ARRAY['trg_point_issuance_guard']),
+  pg_temp.try_reject($q$ INSERT INTO operation_step (id, operation_id, step_index, name)
+    VALUES ('acc_new','acc_delivery',2,'mint') $q$, '23514','operation_step',NULL,ARRAY['trg_point_issuance_guard']),
+  pg_temp.try_reject($q$ INSERT INTO operation_step (id, operation_id, step_index, name)
+    VALUES ('acc_new','acc_delivery',2,'mintInventory') $q$, '23514','operation_step',NULL,ARRAY['trg_point_issuance_guard']),
+  pg_temp.try_reject($q$ INSERT INTO operation_step (id, operation_id, step_index, name)
+    VALUES ('acc_new','acc_delivery',2,'mintLot') $q$, '23514','operation_step',NULL,ARRAY['trg_point_issuance_guard']),
+  CASE WHEN f_available_points('acc_pt_1','CUSTOMER','acc_holder',now())=70
+        AND f_available_points('acc_pt_1','CUSTOMER','acc_holder',now()+interval '2 days')=0
+        AND f_point_lot_active(1::smallint,now()-interval '1 day',now(),now())
+        AND NOT f_point_lot_active(4::smallint,now()-interval '1 day',now(),now())
+    THEN NULL ELSE 'FAIL: ยอดหรือวันหมดอายุผิด' END);
+
+-- T19 · replay ต้องไม่แก้สถานะและเวลา
+SELECT pg_temp.rec_checks('T19', 'อ่าน event ซ้ำแล้วห้ามเปิดใช้หรือเลื่อนเวลาเลิกใช้',
+  pg_temp.try_reject($q$ UPDATE point_type SET status='LIVE', retired_at=NULL WHERE id='acc_pt_1' $q$,
+    '23514','point_type',NULL,ARRAY['trg_keep_point_retired']),
+  pg_temp.try_reject($q$ UPDATE point_type SET retired_at=now()+interval '1 day' WHERE id='acc_pt_1' $q$,
+    '23514','point_type',NULL,ARRAY['trg_keep_point_retired']));
 
 -- ------------------------------------------------------------- สรุป
 \o
