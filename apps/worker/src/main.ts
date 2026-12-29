@@ -18,6 +18,12 @@ import {
   listingDeleteKind,
   prepareListingDelete,
 } from './listings/prepare-listing-delete.handler';
+import { EvmMerchantProvisionChain } from './merchants/merchant-provision-chain';
+import { MerchantProvisionCoordinator } from './merchants/merchant-provision-coordinator';
+import {
+  merchantProvisionKind,
+  prepareMerchantProvision,
+} from './merchants/prepare-merchant-provision.handler';
 import {
   connectPointFactory,
   pointDeployment,
@@ -48,7 +54,8 @@ async function bootstrap() {
       env.COUPON_CONTRACT_RUNTIME_HASH ||
       (env.THB_MINT_ENABLED !== 'true' &&
         env.MARKETPLACE_LISTING_ENABLED !== 'true' &&
-        env.POINT_DEPLOY_ENABLED !== 'true')
+        env.POINT_DEPLOY_ENABLED !== 'true' &&
+        env.MERCHANT_PROVISION_ENABLED !== 'true')
     ) {
       const coupon = await connectCouponTypeChain(env);
       chains.push(coupon);
@@ -87,6 +94,19 @@ async function bootstrap() {
             points,
             pointDeployment(points.ownerAddress),
           ),
+      });
+    }
+    if (env.MERCHANT_PROVISION_ENABLED === 'true') {
+      const provisioning = await EvmMerchantProvisionChain.connect(env);
+      chains.push(provisioning);
+      handlers.set(
+        merchantProvisionKind,
+        prepareMerchantProvision(provisioning),
+      );
+      providers.push({
+        provide: MerchantProvisionCoordinator,
+        useFactory: () =>
+          new MerchantProvisionCoordinator(settings.databaseUrl, provisioning),
       });
     }
     if (env.THB_MINT_ENABLED === 'true') {

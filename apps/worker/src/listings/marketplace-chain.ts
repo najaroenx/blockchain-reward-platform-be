@@ -145,6 +145,18 @@ export class SellerKeyMismatch extends Error {
   }
 }
 
+export function isLocalDevelopmentChain(env: {
+  appEnv?: string;
+  rpcUrl: string;
+  chainId: number;
+}): boolean {
+  return (
+    env.appEnv !== 'production' &&
+    allowedLocalHosts.includes(new URL(env.rpcUrl).hostname) &&
+    allowedLocalChainIds.includes(env.chainId)
+  );
+}
+
 function parseLocalKeys(
   raw: string | undefined,
   env: { appEnv?: string; rpcUrl: string; chainId: number },
@@ -152,11 +164,7 @@ function parseLocalKeys(
   const wallets = new Map<string, Wallet>();
   if (!raw || raw.trim() === '') return wallets;
 
-  if (
-    env.appEnv === 'production' ||
-    !allowedLocalHosts.includes(new URL(env.rpcUrl).hostname) ||
-    !allowedLocalChainIds.includes(env.chainId)
-  ) {
+  if (!isLocalDevelopmentChain(env)) {
     throw new Error(
       'Marketplace local seller private keys require a local development chain.',
     );

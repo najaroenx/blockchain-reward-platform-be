@@ -79,7 +79,7 @@ const pendingReceiptStepSchema = z.object({
 
 type PendingReceiptStep = z.infer<typeof pendingReceiptStepSchema>;
 
-function requireEventTopic(
+export function requireEventTopic(
   abi: (typeof contractInterfaces)[keyof typeof contractInterfaces],
   eventName: string,
 ): string {
@@ -320,7 +320,7 @@ function verifyDelistCouponReceiptAndTx(
   return { log, chainListingId };
 }
 
-async function storeAndLinkEvent(
+export async function storeAndLinkEvent(
   client: PoolClient,
   log: ChainLog,
   blockTimestamp: Date,

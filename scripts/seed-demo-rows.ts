@@ -58,6 +58,29 @@ async function seedMerchant(
       createdAt,
     ],
   );
+  for (const [index, name] of [
+    'whitelistMerchant',
+    'setApprovalForAll',
+  ].entries()) {
+    const stepId = `${wallet.provisionOperationId}:${index + 1}`;
+    const txHash = createHash('sha256')
+      .update(`seed-only:${stepId}`)
+      .digest('hex');
+    await manager.query(
+      `INSERT INTO operation_step
+         (id, operation_id, step_index, name, raw_tx, tx_hash, status,
+          submitted_at, confirmed_at, finalized_at)
+       VALUES ($1, $2, $3, $4, decode('00', 'hex'), $5, 'FINALIZED', $6, $6, $6)`,
+      [
+        stepId,
+        wallet.provisionOperationId,
+        index + 1,
+        name,
+        `0x${txHash}`,
+        createdAt,
+      ],
+    );
+  }
   for (const status of ['SUBMITTED', 'CONFIRMED']) {
     await manager.query('UPDATE operation SET status = $2 WHERE id = $1', [
       wallet.provisionOperationId,

@@ -6,8 +6,8 @@ import {
 } from '../application/ports/wallet-provisioner.port';
 
 /**
- * Dev/test-only stand-in for the real KMS wallet adapter (Phase 0 decision,
- * see merchants/IMPLEMENTATION_PLAN.md). Produces an address shaped like a
+ * Dev/test-only stand-in for KmsWalletProvisioner (see
+ * docs/merchant-onboarding.md). Produces an address shaped like a
  * real EOA (`0x` + 40 hex chars, satisfying `ck_wallet_address_len`) derived
  * deterministically from a test request. Its key reference is a fixture.
  * Never use this outside dev/test.
