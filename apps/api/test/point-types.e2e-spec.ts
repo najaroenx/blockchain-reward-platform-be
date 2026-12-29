@@ -142,7 +142,7 @@ describe('Point types (e2e)', () => {
   function submit(
     authorization: string,
     key: string = randomUUID(),
-    body = payload,
+    body: object = payload,
   ) {
     return request(app.getHttpServer())
       .post(path)
@@ -239,6 +239,37 @@ describe('Point types (e2e)', () => {
       name: 'Different Points',
     }).expect(409);
     expect(reuse.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+  });
+
+  it('binds the requested business to the draft and the idempotency key', async () => {
+    const auth = await bearer(active);
+    const key = randomUUID();
+    const draft = {
+      ...payload,
+      name: 'Configured',
+      symbol: 'CFG',
+      business: { model: 2, lotPolicy: 'FEFO_ONLY' },
+    };
+    const changed = {
+      ...draft,
+      business: { model: 3, lotPolicy: 'USER_SELECT' },
+    };
+    await submit(auth, key, {
+      ...draft,
+      business: { model: 2, lotPolicy: 'USER_SELECT' },
+    }).expect(400);
+    const accepted = await submit(auth, key, draft).expect(202);
+    expect(accepted.body.business).toEqual(draft.business);
+    expect((await submit(auth, key, draft).expect(202)).body).toEqual(
+      accepted.body,
+    );
+    await submit(auth, key, changed).expect(409);
+    expect(
+      await db.query(
+        'SELECT business_model, lot_policy FROM point_type WHERE id = $1',
+        [accepted.body.pointTypeId],
+      ),
+    ).toEqual([{ business_model: 2, lot_policy: 'FEFO_ONLY' }]);
   });
 
   it('validates inputs and maps the database uniqueness constraints', async () => {

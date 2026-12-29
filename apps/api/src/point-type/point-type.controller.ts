@@ -41,6 +41,39 @@ const requestExample = {
   symbol: 'RWD',
   decimals: pointDecimals,
 };
+const businessProperty = {
+  description:
+    'Optional owner configuration. Dates use UTC whole seconds. Drafts without business remain REQUESTED.',
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['model', 'programStartAt', 'programExpireAt'],
+      properties: {
+        model: { type: 'integer', enum: [1] },
+        programStartAt: { type: 'string', format: 'date-time' },
+        programExpireAt: { type: 'string', format: 'date-time' },
+      },
+    },
+    ...[2, 3, 4].map((model) => ({
+      type: 'object',
+      additionalProperties: false,
+      required: ['model', 'lotPolicy'],
+      properties: {
+        model: { type: 'integer', enum: [model] },
+        lotPolicy: {
+          type: 'string',
+          enum:
+            model === 2
+              ? ['FEFO_ONLY']
+              : model === 3
+              ? ['USER_SELECT']
+              : ['FEFO_ONLY', 'USER_SELECT'],
+        },
+      },
+    })),
+  ],
+};
 const requestProperties = {
   name: { type: 'string', minLength: 1, maxLength: 60 },
   symbol: { type: 'string', pattern: pointSymbol.source },
@@ -70,7 +103,7 @@ export class PointTypeController {
       type: 'object',
       additionalProperties: false,
       required: Object.keys(requestProperties),
-      properties: requestProperties,
+      properties: { ...requestProperties, business: businessProperty },
       example: requestExample,
     },
   })
@@ -92,6 +125,7 @@ export class PointTypeController {
       ],
       properties: {
         ...requestProperties,
+        business: businessProperty,
         pointTypeId: { type: 'string' },
         operationId: { type: 'string' },
         status: { type: 'string', enum: ['REQUESTED'] },
@@ -147,7 +181,8 @@ export class PointTypeController {
       throw new HttpException(
         {
           code: 'VALIDATION_FAILED',
-          message: 'Provide a valid name, symbol and decimals value of 18.',
+          message:
+            'Provide a valid name, symbol, decimals of 18 and a valid business if supplied.',
         },
         400,
       );

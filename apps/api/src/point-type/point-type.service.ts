@@ -207,12 +207,30 @@ export class PointTypeService {
   private async enqueue(
     db: EntityManager,
     merchantId: string,
-    { pointTypeId, operationId, name, symbol, decimals }: AcceptedPointType,
+    {
+      pointTypeId,
+      operationId,
+      name,
+      symbol,
+      decimals,
+      business,
+    }: AcceptedPointType,
   ) {
     await db.query(
-      `INSERT INTO point_type (id, merchant_id, name, name_normalized, symbol, decimals)
-       VALUES ($1, $2, $3, lower(trim($3)), $4, $5)`,
-      [pointTypeId, merchantId, name, symbol, decimals],
+      `INSERT INTO point_type (id, merchant_id, name, name_normalized, symbol, decimals,
+         business_model, program_start_at, program_expire_at, lot_policy)
+       VALUES ($1, $2, $3, lower(trim($3)), $4, $5, $6, $7, $8, $9)`,
+      [
+        pointTypeId,
+        merchantId,
+        name,
+        symbol,
+        decimals,
+        business?.model ?? null,
+        business?.model === 1 ? business.programStartAt : null,
+        business?.model === 1 ? business.programExpireAt : null,
+        business && business.model !== 1 ? business.lotPolicy : null,
+      ],
     );
     const payload = JSON.stringify({ pointTypeId, merchantId, name, symbol });
     await db.query(
