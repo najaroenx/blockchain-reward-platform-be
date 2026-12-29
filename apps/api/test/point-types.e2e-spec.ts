@@ -403,22 +403,15 @@ describe('Point types (e2e)', () => {
 
     const address = '0x' + randomBytes(20).toString('hex');
     await db.query(
-      `UPDATE point_type SET business_model = 2, lot_policy = 'FEFO_ONLY' WHERE id = $1`,
-      [pointTypeId],
-    );
-    await db.query(
       `INSERT INTO point_type_chain (point_type_id, contract_address, deployed_block, deployed_tx_hash)
        VALUES ($1, $2, 10, '0x' || repeat('ab', 32))`,
       [pointTypeId, address],
     );
-    for (const status of ['SUBMITTED', 'CONFIRMED', 'FINALIZED']) {
-      await db.query('UPDATE operation SET status = $2 WHERE id = $1', [
-        operationId,
-        status,
-      ]);
-    }
+    await db.query("UPDATE operation SET status='SUBMITTED' WHERE id=$1", [
+      operationId,
+    ]);
     expect((await get(history, owner).expect(200)).body.status).toBe(
-      'FINALIZED',
+      'SUBMITTED',
     );
     expect((await get(url, owner).expect(200)).body).toMatchObject({
       status: 'REQUESTED',
@@ -435,6 +428,15 @@ describe('Point types (e2e)', () => {
     await db.query(
       "UPDATE point_type SET status = 'LIVE', live_at = now() WHERE id = $1",
       [pointTypeId],
+    );
+    for (const status of ['CONFIRMED', 'FINALIZED']) {
+      await db.query('UPDATE operation SET status = $2 WHERE id = $1', [
+        operationId,
+        status,
+      ]);
+    }
+    expect((await get(history, owner).expect(200)).body.status).toBe(
+      'FINALIZED',
     );
     const live = await get(url, owner).expect(200);
     expect(live.body).toMatchObject({

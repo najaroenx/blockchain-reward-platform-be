@@ -56,11 +56,12 @@ Run each test with a separate fresh migrated database. Start a local Hardhat nod
 
 Use the same merchant session for `GET /api/v1/point-types`, `GET /api/v1/point-types/{pointTypeId}` and `GET /v1/operations/{operationId}`. An unknown or foreign point type returns 404. Check `readyToIssue` before offering issuance. Model D uses inventory delivery and does not support direct mintLot.
 
-| Deployment operation | Point type | configurationStatus | readyToIssue |
+| Creation operation | Point type | configurationStatus | readyToIssue |
 | --- | --- | --- | --- |
 | SUBMITTED | REQUESTED | NOT_DEPLOYED | false |
 | CHAIN_REVERTED | FAILED | NOT_DEPLOYED | false |
-| FINALIZED | REQUESTED | PENDING or MISMATCH | false |
+| SUBMITTED | REQUESTED | PENDING | false |
+| MANUAL_REVIEW | REQUESTED | PENDING or MISMATCH | false |
 | FINALIZED | LIVE | VERIFIED | true unless the shared program has expired |
 | FINALIZED | RETIRED | VERIFIED | false |
 
