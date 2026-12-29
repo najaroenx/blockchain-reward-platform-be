@@ -16,7 +16,8 @@ interface MerchantFixture {
 
 const password = 'correct-horse-battery-staple';
 const path = '/api/v1/point-types';
-const payload = { name: 'Test Points', symbol: 'TP', decimals: 18 };
+const identity = { name: 'Test Points', symbol: 'TP', decimals: 18 };
+const payload = { ...identity, business: { model: 2, lotPolicy: 'FEFO_ONLY' } };
 
 function fixture(): MerchantFixture {
   const id = randomUUID();
@@ -142,7 +143,7 @@ describe('Point types (e2e)', () => {
   function submit(
     authorization: string,
     key: string = randomUUID(),
-    body = payload,
+    body: object = payload,
   ) {
     return request(app.getHttpServer())
       .post(path)
@@ -205,21 +206,21 @@ describe('Point types (e2e)', () => {
          JOIN operation_event e ON e.operation_id = o.id
          JOIN outbox b ON b.operation_id = o.id
          JOIN idempotency_key k ON k.operation_id = o.id
-        WHERE p.merchant_id = $1`,
+        WHERE p.merchant_id = $1 ORDER BY s.step_index`,
       [active.merchantId],
     );
-    expect(rows).toEqual([
-      {
-        ...payload,
+    expect(rows).toEqual(
+      ['deployPointToken', 'configureBusiness'].map((step) => ({
+        ...identity,
         status: 'REQUESTED',
-        business_model: null,
+        business_model: 2,
         program_start_at: null,
         program_expire_at: null,
-        lot_policy: null,
+        lot_policy: 'FEFO_ONLY',
         operation_id: accepted.operationId,
         kind: 'POINT_TYPE_CREATE',
         operation_status: 'PENDING',
-        step: 'deployPointToken',
+        step,
         step_status: 'PENDING',
         actor: 'MERCHANT_ADMIN',
         topic: 'point-type.create.v1',
@@ -228,17 +229,49 @@ describe('Point types (e2e)', () => {
           merchantId: active.merchantId,
           name: payload.name,
           symbol: payload.symbol,
+          business: payload.business,
         },
         response_status: 202,
         response_body: accepted,
-      },
-    ]);
+      })),
+    );
 
     const reuse = await submit(authorization, key, {
       ...payload,
       name: 'Different Points',
     }).expect(409);
     expect(reuse.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+  });
+
+  it('binds the requested business to the draft and the idempotency key', async () => {
+    const auth = await bearer(active);
+    const key = randomUUID();
+    const draft = {
+      ...payload,
+      name: 'Configured',
+      symbol: 'CFG',
+      business: { model: 2, lotPolicy: 'FEFO_ONLY' },
+    };
+    const changed = {
+      ...draft,
+      business: { model: 3, lotPolicy: 'USER_SELECT' },
+    };
+    await submit(auth, key, {
+      ...draft,
+      business: { model: 2, lotPolicy: 'USER_SELECT' },
+    }).expect(400);
+    const accepted = await submit(auth, key, draft).expect(202);
+    expect(accepted.body.business).toEqual(draft.business);
+    expect((await submit(auth, key, draft).expect(202)).body).toEqual(
+      accepted.body,
+    );
+    await submit(auth, key, changed).expect(409);
+    expect(
+      await db.query(
+        'SELECT business_model, lot_policy FROM point_type WHERE id = $1',
+        [accepted.body.pointTypeId],
+      ),
+    ).toEqual([{ business_model: 2, lot_policy: 'FEFO_ONLY' }]);
   });
 
   it('validates inputs and maps the database uniqueness constraints', async () => {
@@ -256,6 +289,15 @@ describe('Point types (e2e)', () => {
     );
     expect(invalidKey.body.error.code).toBe('IDEMPOTENCY_KEY_INVALID');
     for (const invalid of [
+      identity,
+      {
+        ...testPayload,
+        business: {
+          model: 1,
+          programStartAt: '2020-01-01T00:00:00Z',
+          programExpireAt: '2021-01-01T00:00:00Z',
+        },
+      },
       { ...testPayload, name: '   ' },
       { ...testPayload, symbol: 'vP' },
       { ...testPayload, decimals: 6 },

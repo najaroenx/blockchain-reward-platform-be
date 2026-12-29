@@ -40,6 +40,40 @@ const requestExample = {
   name: 'Reward Points',
   symbol: 'RWD',
   decimals: pointDecimals,
+  business: { model: 2, lotPolicy: 'FEFO_ONLY' },
+};
+const businessProperty = {
+  description:
+    'The Worker configures the Token after deployment. Model 1 requires UTC whole seconds and a future expiry.',
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['model', 'programStartAt', 'programExpireAt'],
+      properties: {
+        model: { type: 'integer', enum: [1] },
+        programStartAt: { type: 'string', format: 'date-time' },
+        programExpireAt: { type: 'string', format: 'date-time' },
+      },
+    },
+    ...[2, 3, 4].map((model) => ({
+      type: 'object',
+      additionalProperties: false,
+      required: ['model', 'lotPolicy'],
+      properties: {
+        model: { type: 'integer', enum: [model] },
+        lotPolicy: {
+          type: 'string',
+          enum:
+            model === 2
+              ? ['FEFO_ONLY']
+              : model === 3
+              ? ['USER_SELECT']
+              : ['FEFO_ONLY', 'USER_SELECT'],
+        },
+      },
+    })),
+  ],
 };
 const requestProperties = {
   name: { type: 'string', minLength: 1, maxLength: 60 },
@@ -59,7 +93,9 @@ export class PointTypeController {
   @Post()
   @HttpCode(202)
   @UseGuards(BearerAuthGuard)
-  @ApiOperation({ summary: 'Accept and queue a point type creation request' })
+  @ApiOperation({
+    summary: 'Queue deployment and automatic configuration under one operation',
+  })
   @ApiHeader({
     name: idempotencyKeyHeader,
     required: true,
@@ -69,8 +105,8 @@ export class PointTypeController {
     schema: {
       type: 'object',
       additionalProperties: false,
-      required: Object.keys(requestProperties),
-      properties: requestProperties,
+      required: [...Object.keys(requestProperties), 'business'],
+      properties: { ...requestProperties, business: businessProperty },
       example: requestExample,
     },
   })
@@ -92,6 +128,7 @@ export class PointTypeController {
       ],
       properties: {
         ...requestProperties,
+        business: businessProperty,
         pointTypeId: { type: 'string' },
         operationId: { type: 'string' },
         status: { type: 'string', enum: ['REQUESTED'] },
@@ -147,7 +184,8 @@ export class PointTypeController {
       throw new HttpException(
         {
           code: 'VALIDATION_FAILED',
-          message: 'Provide a valid name, symbol and decimals value of 18.',
+          message:
+            'Provide a valid name, symbol, decimals of 18 and a valid business configuration.',
         },
         400,
       );

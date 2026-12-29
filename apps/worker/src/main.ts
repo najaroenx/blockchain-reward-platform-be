@@ -24,6 +24,13 @@ import {
   merchantProvisionKind,
   prepareMerchantProvision,
 } from './merchants/prepare-merchant-provision.handler';
+import {
+  connectPointFactory,
+  pointDeployment,
+  pointTypeCreateKind,
+  preparePointType,
+} from './point-types/deploy-point-token';
+import { PointConfigurationWorker } from './point-types/point-configuration.worker';
 import { OperationHandler } from './runtime/outbox';
 import { WorkerSettings } from './runtime/settings';
 import { connectThbChain } from './thb-mint/thb-chain';
@@ -47,6 +54,7 @@ async function bootstrap() {
       env.COUPON_CONTRACT_RUNTIME_HASH ||
       (env.THB_MINT_ENABLED !== 'true' &&
         env.MARKETPLACE_LISTING_ENABLED !== 'true' &&
+        env.POINT_DEPLOY_ENABLED !== 'true' &&
         env.MERCHANT_PROVISION_ENABLED !== 'true')
     ) {
       const coupon = await connectCouponTypeChain(env);
@@ -67,6 +75,25 @@ async function bootstrap() {
         provide: ListingCreateCoordinator,
         useFactory: () =>
           new ListingCreateCoordinator(settings.databaseUrl, marketplace),
+      });
+    }
+    if (env.POINT_DEPLOY_ENABLED === 'true') {
+      const points = await connectPointFactory(env);
+      chains.push(points);
+      handlers.set(pointTypeCreateKind, preparePointType(points));
+      providers.push({
+        provide: PointConfigurationWorker,
+        useFactory: () =>
+          new PointConfigurationWorker(settings.databaseUrl, env),
+      });
+      providers.push({
+        provide: Symbol('PointDeploymentBroadcaster'),
+        useFactory: () =>
+          new SignedStepBroadcaster(
+            settings.databaseUrl,
+            points,
+            pointDeployment(points.ownerAddress),
+          ),
       });
     }
     if (env.MERCHANT_PROVISION_ENABLED === 'true') {

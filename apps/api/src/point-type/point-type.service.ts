@@ -121,12 +121,30 @@ export class PointTypeService {
         if (merchant.status !== 'ACTIVE') throw inactiveMerchant();
         await this.requireWallet(db, merchantId);
 
-        const body: AcceptedPointType = {
+        if (!draft.business) {
+          throw requestError(
+            400,
+            'VALIDATION_FAILED',
+            'A business configuration is required.',
+          );
+        }
+        if (
+          draft.business.model === 1 &&
+          Date.parse(draft.business.programExpireAt) <= Date.now()
+        ) {
+          throw requestError(
+            400,
+            'VALIDATION_FAILED',
+            'Program expiry must be in the future.',
+          );
+        }
+        const body = {
           ...draft,
+          business: draft.business,
           pointTypeId: `pt_${randomUUID()}`,
           operationId: `op_${randomUUID()}`,
           status: 'REQUESTED',
-        };
+        } satisfies AcceptedPointType;
         await this.enqueue(db, merchantId, body);
         await db.query(
           `UPDATE idempotency_key
@@ -207,14 +225,38 @@ export class PointTypeService {
   private async enqueue(
     db: EntityManager,
     merchantId: string,
-    { pointTypeId, operationId, name, symbol, decimals }: AcceptedPointType,
+    {
+      pointTypeId,
+      operationId,
+      name,
+      symbol,
+      decimals,
+      business,
+    }: AcceptedPointType & { business: CreatePointType['business'] },
   ) {
     await db.query(
-      `INSERT INTO point_type (id, merchant_id, name, name_normalized, symbol, decimals)
-       VALUES ($1, $2, $3, lower(trim($3)), $4, $5)`,
-      [pointTypeId, merchantId, name, symbol, decimals],
+      `INSERT INTO point_type (id, merchant_id, name, name_normalized, symbol, decimals,
+         business_model, program_start_at, program_expire_at, lot_policy)
+       VALUES ($1, $2, $3, lower(trim($3)), $4, $5, $6, $7, $8, $9)`,
+      [
+        pointTypeId,
+        merchantId,
+        name,
+        symbol,
+        decimals,
+        business.model,
+        business.model === 1 ? business.programStartAt : null,
+        business.model === 1 ? business.programExpireAt : null,
+        business.model !== 1 ? business.lotPolicy : null,
+      ],
     );
-    const payload = JSON.stringify({ pointTypeId, merchantId, name, symbol });
+    const payload = JSON.stringify({
+      pointTypeId,
+      merchantId,
+      name,
+      symbol,
+      business,
+    });
     await db.query(
       "SELECT set_config('app.operation_actor', 'MERCHANT_ADMIN', true)",
     );
@@ -231,8 +273,8 @@ export class PointTypeService {
     );
     await db.query(
       `INSERT INTO operation_step (id, operation_id, step_index, name)
-       VALUES ($1, $2, 1, 'deployPointToken')`,
-      [`st_${randomUUID()}`, operationId],
+       VALUES ($1, $2, 1, 'deployPointToken'), ($3, $2, 2, 'configureBusiness')`,
+      [`st_${randomUUID()}`, operationId, `st_${randomUUID()}`],
     );
     await db.query(
       `INSERT INTO outbox (id, operation_id, topic, payload)
