@@ -499,4 +499,117 @@ describe('Point types (e2e)', () => {
       });
     }
   });
+
+  it('documents retirement and the non-live conflict', () => {
+    const { paths } = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder().addBearerAuth().build(),
+    );
+    const retire = paths[`${path}/{pointTypeId}/retire`]?.post;
+    expect(retire?.security).toEqual([{ bearer: [] }]);
+    expect(Object.keys(retire?.responses ?? {})).toEqual([
+      '200',
+      '401',
+      '403',
+      '404',
+      '409',
+    ]);
+    expect(retire?.responses['409']).toMatchObject({
+      description: expect.stringContaining('POINT_TYPE_NOT_LIVE'),
+    });
+  });
+
+  it('T18–T19 retires only an owned live point type and returns one timestamp for concurrent retries', async () => {
+    const owner = await bearer(active);
+    const outsider = await bearer(unprovisioned);
+    const submitted = await submit(owner, randomUUID(), {
+      ...payload,
+      name: 'Retirement',
+      symbol: 'END',
+      business: { model: 2, lotPolicy: 'FEFO_ONLY' },
+    }).expect(202);
+    const { pointTypeId } = acceptedPointTypeSchema.parse(submitted.body);
+    const url = `${path}/${pointTypeId}`;
+    const retire = (auth: string) =>
+      request(app.getHttpServer())
+        .post(url + '/retire')
+        .set('Authorization', auth);
+    await request(app.getHttpServer())
+      .post(url + '/retire')
+      .expect(401);
+    const pending = await retire(owner).expect(409);
+    expect(pending.body.error.code).toBe('POINT_TYPE_NOT_LIVE');
+    const address = '0x' + randomBytes(20).toString('hex');
+    await db.query(
+      `INSERT INTO point_type_chain(point_type_id, contract_address, deployed_block, deployed_tx_hash,
+         configured_block, configured_tx_hash, business_model, lot_policy)
+       VALUES ($1, $2, 10, '0x' || repeat('ab', 32), 11, '0x' || repeat('cd', 32), 2, 'FEFO_ONLY')`,
+      [pointTypeId, address],
+    );
+    await db.query(
+      "UPDATE point_type SET status = 'LIVE', live_at = now() WHERE id = $1",
+      [pointTypeId],
+    );
+    await retire(outsider).expect(404);
+    expect((await get(url, owner).expect(200)).body).toMatchObject({
+      status: 'LIVE',
+      readyToIssue: true,
+      retiredAt: null,
+    });
+    const deliveryId = 'op_' + randomUUID();
+    const signedId = 'st_' + randomUUID();
+    await db.query(
+      `INSERT INTO operation (id, actor_scope, kind, subject_id, payload)
+       VALUES ($1, $2, 'POINT_TRANSFER', $3, $4)`,
+      [
+        deliveryId,
+        'merchant:' + active.merchantId,
+        pointTypeId,
+        { pointTypeId },
+      ],
+    );
+    await db.query(
+      `INSERT INTO operation_step (id, operation_id, step_index, name)
+       VALUES ($1, $2, 1, 'sendToCustomer')`,
+      [signedId, deliveryId],
+    );
+    await db.transaction(async (signing) => {
+      await signing.query(
+        "UPDATE operation_step SET raw_tx=decode('01','hex') WHERE id=$1",
+        [signedId],
+      );
+      await expect(
+        db.query('SELECT id FROM point_type WHERE id=$1 FOR UPDATE NOWAIT', [
+          pointTypeId,
+        ]),
+      ).rejects.toMatchObject({ code: '55P03' });
+    });
+    const responses = await Promise.all(
+      Array.from({ length: 8 }, () => retire(owner).expect(200)),
+    );
+    await db.query("UPDATE operation_step SET status='SUBMITTED' WHERE id=$1", [
+      signedId,
+    ]);
+    await expect(
+      db.query(
+        `INSERT INTO operation_step (id, operation_id, step_index, name)
+       VALUES ($1, $2, 2, 'mintInventory')`,
+        ['st_' + randomUUID(), deliveryId],
+      ),
+    ).rejects.toMatchObject({ constraint: 'trg_point_issuance_guard' });
+    const first = responses[0].body;
+    expect(first).toEqual({
+      pointTypeId,
+      status: 'RETIRED',
+      retiredAt: expect.any(String),
+    });
+    for (const response of responses) expect(response.body).toEqual(first);
+    await retire(owner).expect(200, first);
+    await retire(outsider).expect(404);
+    expect((await get(url, owner).expect(200)).body).toMatchObject({
+      ...first,
+      contractAddress: address,
+      readyToIssue: false,
+    });
+  });
 });
