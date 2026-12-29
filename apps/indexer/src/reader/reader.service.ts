@@ -14,6 +14,7 @@ import {
   resolveListingProjectorDeployment,
 } from '../projector/listing-operations';
 import { projectMarketplaceCatalog } from '../projector/marketplace-catalog';
+import { projectMerchantProvisions } from '../projector/merchant-provision';
 import { applyDecodedEvents, ProjectorRejected } from '../projector/registry';
 import { projectThbReceipts } from '../projector/thb-mint';
 import { ChainChanged, ChainReader } from './chain-reader';
@@ -32,6 +33,7 @@ export class ReaderService
   private running: Promise<void> | undefined;
   private lastReceiptStep = '';
   private lastListingReceiptStep = '';
+  private lastMerchantReceiptStep = '';
   private deploymentVerified = false;
 
   constructor(
@@ -174,6 +176,22 @@ export class ReaderService
           signal,
           this.lastListingReceiptStep,
         );
+        const provisions = await projectMerchantProvisions(
+          client,
+          this.lease.owner,
+          this.chain,
+          this.settings.CHAIN_ID,
+          listingDeployment,
+          signal,
+          this.lastMerchantReceiptStep,
+        );
+        this.lastMerchantReceiptStep = provisions.lastStepId;
+        for (const rejection of provisions.rejected) {
+          this.logger.warn({
+            event: 'indexer_merchant_provision_rejected',
+            ...rejection,
+          });
+        }
       }
       if (
         this.settings.INDEXER_CONTRACT_ABI &&
