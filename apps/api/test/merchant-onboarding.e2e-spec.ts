@@ -1022,11 +1022,9 @@ describe('Merchant onboarding & GET projection (BE-0303a + BE-0304, PostgreSQL +
     });
   });
 
-  it('authorizes merchant_admin:<adminId> MERCHANT_PROVISION rows in SqlOperationReader', async () => {
+  it('lists MERCHANT_PROVISION operations immediately after onboarding before JWT refresh', async () => {
     const unbound = await registerAndLogin('op-admin-scope');
-    const opId = 'op_' + randomUUID().replaceAll('-', '').slice(0, 12);
 
-    // Temporarily check SqlOperationReader query with merchant:<merchantId> vs merchant_admin:<adminId>
     const created = await request(app.getHttpServer())
       .post(v1Route)
       .set('Authorization', unbound.bearer)
@@ -1047,10 +1045,9 @@ describe('Merchant onboarding & GET projection (BE-0303a + BE-0304, PostgreSQL +
         }),
       ]),
     );
-    expect(opId).toBeDefined();
   });
 
-  it('keeps PostgreSQL transaction hold time p95 < 20ms under 100ms KMS latency and GET p95 < 15ms', async () => {
+  it('keeps PostgreSQL transaction hold time well below 200ms KMS RTT and GET p95 < 15ms', async () => {
     const warmupAdmin = await registerAndLogin('perf-warmup');
     const warmupRes = await request(app.getHttpServer())
       .post(v1Route)
