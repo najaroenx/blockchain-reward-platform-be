@@ -18,6 +18,12 @@ import {
   listingDeleteKind,
   prepareListingDelete,
 } from './listings/prepare-listing-delete.handler';
+import {
+  connectPointFactory,
+  pointDeployment,
+  pointTypeCreateKind,
+  preparePointType,
+} from './point-types/deploy-point-token';
 import { OperationHandler } from './runtime/outbox';
 import { WorkerSettings } from './runtime/settings';
 import { connectThbChain } from './thb-mint/thb-chain';
@@ -40,7 +46,8 @@ async function bootstrap() {
     if (
       env.COUPON_CONTRACT_RUNTIME_HASH ||
       (env.THB_MINT_ENABLED !== 'true' &&
-        env.MARKETPLACE_LISTING_ENABLED !== 'true')
+        env.MARKETPLACE_LISTING_ENABLED !== 'true' &&
+        env.POINT_DEPLOY_ENABLED !== 'true')
     ) {
       const coupon = await connectCouponTypeChain(env);
       chains.push(coupon);
@@ -60,6 +67,20 @@ async function bootstrap() {
         provide: ListingCreateCoordinator,
         useFactory: () =>
           new ListingCreateCoordinator(settings.databaseUrl, marketplace),
+      });
+    }
+    if (env.POINT_DEPLOY_ENABLED === 'true') {
+      const points = await connectPointFactory(env);
+      chains.push(points);
+      handlers.set(pointTypeCreateKind, preparePointType(points));
+      providers.push({
+        provide: Symbol('PointDeploymentBroadcaster'),
+        useFactory: () =>
+          new SignedStepBroadcaster(
+            settings.databaseUrl,
+            points,
+            pointDeployment(points.ownerAddress),
+          ),
       });
     }
     if (env.THB_MINT_ENABLED === 'true') {

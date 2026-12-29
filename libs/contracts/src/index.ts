@@ -52,3 +52,6 @@ export const sandboxThbAbi: InterfaceAbi = [
   'function mint(address to, uint256 amount)',
   'event Transfer(address indexed from, address indexed to, uint256 value)',
 ];
+
+export const pointFactoryRuntimeHash =
+  '0x6472ed69196c621b1600190df6a1a5f1ca9b5456444be5bb62cf974cf28206d8';
