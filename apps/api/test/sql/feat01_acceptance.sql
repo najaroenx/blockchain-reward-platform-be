@@ -283,7 +283,7 @@ SELECT pg_temp.rec_checks('T9', 'ใช้ nonce เดิมของ signer �
     INSERT INTO operation_step (id, operation_id, step_index, name, raw_tx,
                                 signer_address, nonce, status, tx_hash)
     VALUES ('acc_st_2', 'acc_op_1', 2, 'setApprovalForAll', '\x02f8',
-            '0x' || repeat('ac', 20), 41, 'SUBMITTED', '0x' || repeat('cd', 32))
+            '0x' || repeat('ac', 20), 41, 'PENDING', '0x' || repeat('cd', 32))
   $q$, '23505', 'operation_step', ARRAY['nonce', 'signer_address']));
 
 -- =====================================================================
@@ -294,7 +294,7 @@ SELECT pg_temp.rec_checks('T9', 'ใช้ nonce เดิมของ signer �
 SELECT pg_temp.rec_checks('T10', 'ส่ง raw_tx ไบต์เดิมซ้ำ → tx_hash ซ้ำถูกปฏิเสธ',
   pg_temp.try_reject($q$
     INSERT INTO operation_step (id, operation_id, step_index, name, raw_tx, status, tx_hash)
-    VALUES ('acc_st_3', 'acc_op_1', 3, 'accDuplicateTx', '\x02f8', 'SUBMITTED',
+    VALUES ('acc_st_3', 'acc_op_1', 3, 'accDuplicateTx', '\x02f8', 'PENDING',
             '0x' || repeat('ab', 32))
   $q$, '23505', 'operation_step', ARRAY['tx_hash']));
 
