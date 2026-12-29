@@ -35,7 +35,8 @@ export async function signSellerStep(
   // Register custodial wallet in signer table if absent, without re-enabling disabled signers.
   await connection.query(
     `INSERT INTO signer (address, key_ref, next_nonce, enabled)
-     VALUES ($1, $2, 0, true)
+     SELECT $1::varchar, $2, 0, true
+      WHERE NOT EXISTS (SELECT 1 FROM signer WHERE lower(address) = $1::varchar)
      ON CONFLICT (address) DO NOTHING`,
     [normalizedAddress, input.walletKeyRef],
   );
@@ -90,7 +91,7 @@ export async function signSellerStep(
     ],
   );
   if (updated.length !== 1) {
-    throw new Error(`Listing step ${input.stepId} is already signed.`);
+    throw new Error(`Operation step ${input.stepId} is already signed.`);
   }
 
   return {
