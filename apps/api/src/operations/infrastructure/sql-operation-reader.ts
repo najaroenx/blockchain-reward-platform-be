@@ -18,9 +18,10 @@ import {
 } from '../domain/operation-history';
 
 type OwnerScope = [
-  scope: string,
+  scope: string | null,
   signupScope: string | null,
   merchantId: string | null,
+  adminScope: string | null,
 ];
 
 interface ActiveIdentity {
@@ -39,7 +40,8 @@ type StepRow = Omit<OperationStep, 'nonce'> & { nonce: string | null };
 
 const ownedByViewer = `(
   o.actor_scope = $1 OR
-  (o.actor_scope = $2 AND o.subject_id = $3 AND o.kind = 'MERCHANT_PROVISION')
+  (o.actor_scope = $2 AND o.subject_id = $3 AND o.kind = 'MERCHANT_PROVISION') OR
+  (o.actor_scope = $4 AND o.kind = 'MERCHANT_PROVISION')
 )`;
 
 const operationCreatedAt = `to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
@@ -59,7 +61,7 @@ export class SqlOperationReader extends OperationReader {
         `SELECT o.id AS "operationId", o.kind, o.status, ${operationCreatedAt} AS "createdAt",
                 o.finalized_at AS "finalizedAt", o.error_note AS "errorNote"
          FROM operation o
-         WHERE ${ownedByViewer} AND o.id = $4`,
+         WHERE ${ownedByViewer} AND o.id = $5`,
         [...scope, operationId],
       );
       if (!operation) return null;
@@ -113,10 +115,10 @@ export class SqlOperationReader extends OperationReader {
            WHERE operation_id = o.id ORDER BY seq DESC LIMIT 1
          ) latest ON true
          WHERE ${ownedByViewer}
-           AND ($4::text IS NULL OR latest.to_status = $4)
-           AND ($5::text IS NULL OR o.kind = $5)
-           AND ($6::timestamptz IS NULL OR (o.created_at, o.id) < ($6::timestamptz, $7::text))
-         ORDER BY o.created_at DESC, o.id DESC LIMIT $8`,
+           AND ($5::text IS NULL OR latest.to_status = $5)
+           AND ($6::text IS NULL OR o.kind = $6)
+           AND ($7::timestamptz IS NULL OR (o.created_at, o.id) < ($7::timestamptz, $8::text))
+         ORDER BY o.created_at DESC, o.id DESC LIMIT $9`,
         [
           ...scope,
           status ?? null,
@@ -149,13 +151,18 @@ export class SqlOperationReader extends OperationReader {
         if (!identity) throw new OperationSessionInvalid();
 
         const scope: OwnerScope =
-          identity.merchantId !== null && identity.email !== null
+          viewer.subjectKind === 'MERCHANT_ADMIN'
             ? [
-                'merchant:' + identity.merchantId,
-                anonScopeForEmail(identity.email),
+                identity.merchantId !== null
+                  ? 'merchant:' + identity.merchantId
+                  : null,
+                identity.merchantId !== null && identity.email !== null
+                  ? anonScopeForEmail(identity.email)
+                  : null,
                 identity.merchantId,
+                'merchant_admin:' + viewer.subjectId,
               ]
-            : ['customer:' + viewer.subjectId, null, null];
+            : ['customer:' + viewer.subjectId, null, null, null];
         return read(db, scope);
       });
     } catch (error) {

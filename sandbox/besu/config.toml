@@ -1,6 +1,6 @@
 sync-min-peers = 0
 data-storage-format = "BONSAI"
-min-gas-price = 1000
+min-gas-price = 0
 host-allowlist = ["*"]
 
 rpc-http-enabled = true

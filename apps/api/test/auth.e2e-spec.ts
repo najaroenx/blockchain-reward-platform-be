@@ -815,10 +815,14 @@ describe('Auth (e2e)', () => {
         status: 'PENDING',
         admin: {
           adminId: registered.body.adminId,
-          email: rawEmail.trim(),
+        },
+        wallet: {
+          address: expect.stringMatching(/^0x[0-9a-f]{40}$/),
+          ready: false,
         },
         provisioning: { status: 'PENDING' },
       });
+      expect(bound.body.admin).toEqual({ adminId: registered.body.adminId });
       extraMerchantIds.push(bound.body.merchantId);
       extraScopes.push(`merchant:${bound.body.merchantId}`);
 
@@ -836,7 +840,7 @@ describe('Auth (e2e)', () => {
         .set('Idempotency-Key', randomUUID())
         .send({ name: 'ร้านที่สอง' })
         .expect(409);
-      expect(secondShop.body.error.code).toBe('MERCHANT_ALREADY_EXISTS');
+      expect(secondShop.body.error.code).toBe('ADMIN_ALREADY_HAS_MERCHANT');
 
       const refreshed = await request(featureApp.getHttpServer())
         .post('/api/v1/auth/refresh')

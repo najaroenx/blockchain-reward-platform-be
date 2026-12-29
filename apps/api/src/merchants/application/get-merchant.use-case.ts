@@ -1,3 +1,7 @@
+import { RoleForbiddenException } from '../../auth/application/exceptions/auth.exceptions';
+import { VerifiedToken } from '../../auth/application/ports/token-verifier.port';
+import { ActorKind } from '../../common/domain/enums';
+import { MERCHANT_ID_PATTERN } from '../domain/merchant';
 import { MerchantNotFoundException } from './exceptions/merchant.exceptions';
 import { MerchantRepositoryPort } from './ports/merchant-repository.port';
 
@@ -10,13 +14,34 @@ export interface MerchantResult {
   readonly wallet: { readonly address: string; readonly ready: boolean } | null;
 }
 
-/** `GET /api/v1/merchants/:id` — reads the projection only, never the chain (sequence steps 42–44). */
 export class GetMerchantUseCase {
   constructor(
-    private readonly repository: Pick<MerchantRepositoryPort, 'findById'>,
+    private readonly repository: Pick<
+      MerchantRepositoryPort,
+      'findById' | 'authorizeViewer'
+    >,
   ) {}
 
-  async execute(merchantId: string): Promise<MerchantResult> {
+  async execute(
+    merchantId: string,
+    identity: VerifiedToken,
+  ): Promise<MerchantResult> {
+    if (identity.subject.kind === ActorKind.CUSTOMER) {
+      throw new RoleForbiddenException();
+    }
+    const viewer = await this.repository.authorizeViewer(identity);
+    if (!MERCHANT_ID_PATTERN.test(merchantId)) {
+      throw new MerchantNotFoundException(merchantId);
+    }
+
+    if (viewer.kind === 'MERCHANT_ADMIN' && viewer.merchantId !== merchantId) {
+      const existing = await this.repository.findById(merchantId);
+      if (existing) {
+        throw new RoleForbiddenException();
+      }
+      throw new MerchantNotFoundException(merchantId);
+    }
+
     const merchant = await this.repository.findById(merchantId);
     if (!merchant) {
       throw new MerchantNotFoundException(merchantId);

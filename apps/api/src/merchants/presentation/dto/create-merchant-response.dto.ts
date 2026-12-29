@@ -11,23 +11,25 @@ export class CreateMerchantResponseDto {
   createdAt: string;
   @ApiProperty({
     type: 'object',
-    required: ['adminId', 'email'],
+    required: ['adminId'],
     properties: {
       adminId: { type: 'string' },
-      email: { type: 'string', format: 'email' },
     },
   })
   admin: {
     adminId: string;
-    email: string;
   };
   @ApiProperty({
     type: 'object',
-    required: ['address'],
-    properties: { address: { type: 'string' } },
+    required: ['address', 'ready'],
+    properties: {
+      address: { type: 'string' },
+      ready: { type: 'boolean' },
+    },
   })
   wallet: {
     address: string;
+    ready: boolean;
   };
   @ApiProperty({
     type: 'object',

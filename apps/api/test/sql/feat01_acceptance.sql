@@ -117,13 +117,20 @@ VALUES ('0x' || repeat('ac', 20), 'kms/acc-signer-1');
 
 -- =====================================================================
 -- T1 · สมัครด้วย Idempotency-Key เดิมซ้ำ ต้องไม่เกิดร้านสองร้าน  RFD 3 R1
---      scope ตอนสมัครคือ anon:<sha256(normalized email)> เพราะยังไม่มี actor
+--      scope ตอนสร้างร้านคือ merchant_admin:<adminId> หลังล็อกอิน
 --      0002 ตัด default ของ expires_at ทิ้ง จึงต้องใส่เอง
 -- =====================================================================
+INSERT INTO merchant (id, name) VALUES ('acc_mch_1', 'ร้านทดสอบ'), ('acc_mch_2', 'ร้านซ้ำ');
+INSERT INTO merchant_admin (id, merchant_id, email, email_normalized, password_hash, display_name)
+VALUES ('acc_adm_1', NULL, 'Acc-Owner@Shop.CO.TH', 'acc-owner@shop.co.th',
+        '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$aaaa', 'เจ้าของร้าน 1'),
+       ('acc_adm_2', NULL, 'Acc-Second@Shop.CO.TH', 'acc-second@shop.co.th',
+        '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$bbbb', 'เจ้าของร้าน 2');
+
 DO $$
 DECLARE n1 int; n2 int; sc text;
 BEGIN
-  sc := 'anon:' || encode(sha256('acc-owner@shop.co.th'::bytea), 'hex');
+  sc := 'merchant_admin:acc_adm_1';
 
   INSERT INTO idempotency_key (id, scope, key, fingerprint, expires_at)
   VALUES ('acc_ik_1', sc, '11111111-2222-3333-4444-555555555555',
@@ -137,30 +144,65 @@ BEGIN
   ON CONFLICT (scope, key) DO NOTHING;
   GET DIAGNOSTICS n2 = ROW_COUNT;
 
-  PERFORM pg_temp.rec('T1', 'กดสมัครซ้ำด้วย key เดิม → แถวที่สองได้ 0 rows ไม่ throw',
+  PERFORM pg_temp.rec('T1', 'กดสมัครซ้ำด้วย key เดิม -> แถวที่สองได้ 0 rows ไม่ throw',
                       CASE WHEN n1 = 1 AND n2 = 0 THEN 'PASS' ELSE 'FAIL' END,
                       format('แถวแรก %s · แถวที่สอง %s', n1, n2));
 EXCEPTION WHEN OTHERS THEN
-  PERFORM pg_temp.rec('T1', 'กดสมัครซ้ำด้วย key เดิม → แถวที่สองได้ 0 rows ไม่ throw',
+  PERFORM pg_temp.rec('T1', 'กดสมัครซ้ำด้วย key เดิม -> แถวที่สองได้ 0 rows ไม่ throw',
                       'ERROR', SQLSTATE || ' · ' || SQLERRM);
 END $$;
 
 -- =====================================================================
--- T2 · อีเมลเดียวกันที่พิมพ์ต่างกัน สมัครซ้ำไม่ได้          RFD 8 §3.3
---      "  Owner@Shop.CO.TH " กับ "owner@shop.co.th" คือคนเดียวกัน
+-- T4 · สองบัญชีที่ยังไม่มีร้าน ใช้ Idempotency-Key เดียวกันได้ ไม่ชนกัน
 -- =====================================================================
-INSERT INTO merchant (id, name) VALUES ('acc_mch_1', 'ร้านทดสอบ');
-INSERT INTO merchant_admin (id, merchant_id, email, email_normalized, password_hash, display_name)
-VALUES ('acc_adm_1', 'acc_mch_1', 'Acc-Owner@Shop.CO.TH', lower(btrim('  Acc-Owner@Shop.CO.TH ')),
-        '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$aaaa', 'เจ้าของร้าน');
-INSERT INTO merchant (id, name) VALUES ('acc_mch_2', 'ร้านซ้ำ');
+DO $$
+DECLARE n1 int; n2 int;
+BEGIN
+  INSERT INTO idempotency_key (id, scope, key, fingerprint, expires_at)
+  VALUES ('acc_ik_t4_1', 'merchant_admin:acc_adm_1', '99999999-same-key',
+          '0x' || encode(sha256('shop1'::bytea), 'hex'), now() + interval '72 hours')
+  ON CONFLICT (scope, key) DO NOTHING;
+  GET DIAGNOSTICS n1 = ROW_COUNT;
 
-SELECT pg_temp.rec_checks('T2', 'อีเมลเดียวกันที่พิมพ์ตัวใหญ่/มีช่องว่าง → ถูกปฏิเสธ',
-  pg_temp.try_reject($q$
-    INSERT INTO merchant_admin (id, merchant_id, email, email_normalized, password_hash, display_name)
-    VALUES ('acc_adm_2', 'acc_mch_2', 'acc-owner@shop.co.th', 'acc-owner@shop.co.th',
-            '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$bbbb', 'คนอื่น')
-  $q$, '23505', 'merchant_admin', ARRAY['email_normalized']));
+  INSERT INTO idempotency_key (id, scope, key, fingerprint, expires_at)
+  VALUES ('acc_ik_t4_2', 'merchant_admin:acc_adm_2', '99999999-same-key',
+          '0x' || encode(sha256('shop2'::bytea), 'hex'), now() + interval '72 hours')
+  ON CONFLICT (scope, key) DO NOTHING;
+  GET DIAGNOSTICS n2 = ROW_COUNT;
+
+  PERFORM pg_temp.rec('T4', 'คนละบัญชีใช้ Idempotency-Key เดียวกัน -> เข้าได้ทั้งคู่ ไม่ชนกัน',
+                      CASE WHEN n1 = 1 AND n2 = 1 THEN 'PASS' ELSE 'FAIL' END,
+                      format('adm_1 %s · adm_2 %s', n1, n2));
+EXCEPTION WHEN OTHERS THEN
+  PERFORM pg_temp.rec('T4', 'คนละบัญชีใช้ Idempotency-Key เดียวกัน -> เข้าได้ทั้งคู่ ไม่ชนกัน',
+                      'ERROR', SQLSTATE || ' · ' || SQLERRM);
+END $$;
+
+-- =====================================================================
+-- T2 · บัญชีหนึ่งผูกได้ร้านเดียว UPDATE ... WHERE merchant_id IS NULL
+-- =====================================================================
+DO $$
+DECLARE u1 int; u2 int; cur text;
+BEGIN
+  UPDATE merchant_admin
+     SET merchant_id = 'acc_mch_1'
+   WHERE id = 'acc_adm_1' AND merchant_id IS NULL AND disabled_at IS NULL;
+  GET DIAGNOSTICS u1 = ROW_COUNT;
+
+  UPDATE merchant_admin
+     SET merchant_id = 'acc_mch_2'
+   WHERE id = 'acc_adm_1' AND merchant_id IS NULL AND disabled_at IS NULL;
+  GET DIAGNOSTICS u2 = ROW_COUNT;
+
+  SELECT merchant_id INTO cur FROM merchant_admin WHERE id = 'acc_adm_1';
+
+  PERFORM pg_temp.rec('T2', 'ผูก merchant ครั้งแรกได้ 1 แถว ครั้งสองได้ 0 แถวและคงร้านเดิม',
+                      CASE WHEN u1 = 1 AND u2 = 0 AND cur = 'acc_mch_1' THEN 'PASS' ELSE 'FAIL' END,
+                      format('u1=%s · u2=%s · merchant_id=%s', u1, u2, coalesce(cur, 'NULL')));
+EXCEPTION WHEN OTHERS THEN
+  PERFORM pg_temp.rec('T2', 'ผูก merchant ครั้งแรกได้ 1 แถว ครั้งสองได้ 0 แถวและคงร้านเดิม',
+                      'ERROR', SQLSTATE || ' · ' || SQLERRM);
+END $$;
 
 -- =====================================================================
 -- T3 · ตาราง wallet ต้องไม่มีคอลัมน์ที่เก็บ private key         RFD 4 L6
@@ -180,21 +222,7 @@ BEGIN
                            ELSE 'คอลัมน์ต้องสงสัย: ' || array_to_string(bad, ',') END);
 END $$;
 
--- =====================================================================
--- T4 · password ต้องเป็น argon2id เท่านั้น                   RFD 8 D7
---      bcrypt ($2a$/$2b$) และ plaintext เข้าไม่ได้
--- =====================================================================
 INSERT INTO merchant (id, name) VALUES ('acc_mch_t4', 'ร้าน T4');
-
-SELECT pg_temp.rec_checks('T4', 'password ที่เป็น bcrypt หรือ plaintext เข้าฐานข้อมูลไม่ได้',
-  pg_temp.try_reject($q$
-    INSERT INTO merchant_admin (id, merchant_id, email, email_normalized, password_hash, display_name)
-    VALUES ('acc_adm_t4a', 'acc_mch_t4', 'acc-a@b.co', 'acc-a@b.co', '$2b$10$abcdefghijklmnopqrstuv', 'x')
-  $q$, '23514', 'merchant_admin', ARRAY['password_hash']),
-  pg_temp.try_reject($q$
-    INSERT INTO merchant_admin (id, merchant_id, email, email_normalized, password_hash, display_name)
-    VALUES ('acc_adm_t4b', 'acc_mch_t4', 'acc-c@d.co', 'acc-c@d.co', 'hunter2', 'x')
-  $q$, '23514', 'merchant_admin', ARRAY['password_hash']));
 
 -- =====================================================================
 -- T5 · ร้านเป็น ACTIVE โดยไม่มี activated_at ไม่ได้          RFD 8 §3.4

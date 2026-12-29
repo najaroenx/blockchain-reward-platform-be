@@ -51,10 +51,9 @@ CMD ["node", "dist/apps/api/main.js"]
 FROM api-base AS api-merchant-local
 COPY scripts/merchant-local/signup-smoke.cjs ./merchant-local/signup-smoke.cjs
 
-FROM node:22-bookworm-slim AS merchant-kms-local
-WORKDIR /fixtures
-COPY scripts/merchant-local/kms.cjs ./kms.cjs
-USER node
-CMD ["node", "kms.cjs"]
+FROM runtime AS merchant-kms-local
+WORKDIR /app
+COPY scripts/merchant-local/kms.cjs ./merchant-local/kms.cjs
+CMD ["node", "merchant-local/kms.cjs"]
 
 FROM api-base AS api

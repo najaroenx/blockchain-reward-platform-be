@@ -1,87 +1,96 @@
 import {
-  BadRequestException,
   Body,
+  CanActivate,
   Controller,
+  ExecutionContext,
   Get,
+  Header,
   Headers,
   HttpCode,
   HttpException,
-  Inject,
-  Optional,
+  Injectable,
   Param,
   Post,
   Req,
   Res,
+  UnauthorizedException,
+  UseGuards,
   ValidationPipe,
 } from '@nestjs/common';
 import {
+  ApiBearerAuth,
   ApiBody,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiHeader,
+  ApiNotFoundResponse,
+  ApiOkResponse,
   ApiResponse,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import {
   InvalidAdminSessionException,
   RoleForbiddenException,
-  TokenVerificationErrorException,
 } from '../../auth/application/exceptions/auth.exceptions';
-import {
-  TOKEN_VERIFIER,
-  TokenVerifierPort,
-  VerifiedToken,
-} from '../../auth/application/ports/token-verifier.port';
+import { VerifiedToken } from '../../auth/application/ports/token-verifier.port';
+import { CurrentAuthContext } from '../../auth/presentation/decorators/current-subject.decorator';
+import { BearerAuthGuard } from '../../auth/presentation/guards/bearer-auth.guard';
+import { clientIp } from '../../auth/presentation/ip-hash.util';
 import { ActorKind } from '../../common/domain/enums';
+import { IdempotencyInProgressException } from '../../idempotency/idempotency.exceptions';
+import { InvalidMerchantSignupException } from '../application/exceptions/merchant.exceptions';
 import { GetMerchantUseCase } from '../application/get-merchant.use-case';
-import { OnboardMerchantUseCase } from '../application/onboard-merchant.use-case';
 import {
-  BindMerchantRequestDto,
-  CreateMerchantRequestDto,
-} from './dto/create-merchant-request.dto';
+  OnboardMerchantUseCase,
+  validateMerchantIdempotencyKey,
+} from '../application/onboard-merchant.use-case';
+import { CreateMerchantRequestDto } from './dto/create-merchant-request.dto';
 import { CreateMerchantResponseDto } from './dto/create-merchant-response.dto';
 import { MerchantResponseDto } from './dto/merchant-response.dto';
 import { MerchantSignupRateLimit } from './merchant-signup-rate-limit';
 
-const invalidSignupFactory = () =>
-  new BadRequestException({
-    code: 'VALIDATION_FAILED',
-    message: 'Invalid merchant registration.',
-  });
+@Injectable()
+export class MerchantBearerAuthGuard implements CanActivate {
+  constructor(private readonly bearerAuth: BearerAuthGuard) {}
 
-const signupBodyPipe = new ValidationPipe({
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    try {
+      return await this.bearerAuth.canActivate(context);
+    } catch (error) {
+      if (error instanceof UnauthorizedException) {
+        throw new InvalidAdminSessionException();
+      }
+      throw error;
+    }
+  }
+}
+
+const createMerchantBodyPipe = new ValidationPipe({
   expectedType: CreateMerchantRequestDto,
   transform: true,
   whitelist: true,
   forbidNonWhitelisted: true,
-  exceptionFactory: invalidSignupFactory,
-});
-
-const bindBodyPipe = new ValidationPipe({
-  expectedType: BindMerchantRequestDto,
-  transform: true,
-  whitelist: true,
-  forbidNonWhitelisted: true,
-  exceptionFactory: invalidSignupFactory,
+  exceptionFactory: () => new InvalidMerchantSignupException(),
 });
 
 function requirePlainObject(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw invalidSignupFactory();
+    throw new InvalidMerchantSignupException();
   }
   return input as Record<string, unknown>;
 }
 
 @ApiTags('Merchants')
-@Controller('api/v1/merchants')
+@ApiBearerAuth()
+@UseGuards(MerchantBearerAuthGuard)
+@Controller(['v1/merchants', 'api/v1/merchants'])
 export class MerchantsController {
   constructor(
     private readonly onboardMerchant: OnboardMerchantUseCase,
     private readonly getMerchant: GetMerchantUseCase,
     private readonly signupRateLimit: MerchantSignupRateLimit,
-    @Optional()
-    @Inject(TOKEN_VERIFIER)
-    private readonly tokenVerifier?: TokenVerifierPort,
   ) {}
 
   @Post()
@@ -97,113 +106,82 @@ export class MerchantsController {
   })
   @ApiResponse({
     status: 400,
-    description: 'Invalid signup or idempotency key.',
+    description: 'IDEMPOTENCY_KEY_REQUIRED or VALIDATION_FAILED.',
   })
-  @ApiResponse({ status: 401, description: 'Invalid or expired bearer token.' })
-  @ApiResponse({ status: 403, description: 'Role not allowed.' })
+  @ApiUnauthorizedResponse({
+    description: 'UNAUTHENTICATED. Valid live bearer session is required.',
+  })
+  @ApiForbiddenResponse({
+    description: 'FORBIDDEN or ACCOUNT_DISABLED.',
+  })
   @ApiResponse({
     status: 409,
-    description: 'Email, merchant, or idempotency conflict.',
+    description:
+      'ADMIN_ALREADY_HAS_MERCHANT, IDEMPOTENCY_KEY_REUSED, or IDEMPOTENCY_KEY_IN_PROGRESS.',
+    headers: { 'Retry-After': { schema: { type: 'integer' } } },
   })
   @ApiResponse({
     status: 429,
-    description: 'Signup rate limit reached.',
+    description: 'RATE_LIMITED.',
     headers: { 'Retry-After': { schema: { type: 'integer' } } },
   })
   @ApiResponse({
     status: 503,
-    description: 'Signup or wallet reservation is unavailable.',
+    description: 'SIGNUP_UNAVAILABLE or WALLET_UNAVAILABLE.',
   })
   async createMerchant(
+    @CurrentAuthContext() auth: VerifiedToken,
     @Body() input: unknown,
-    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Headers('idempotency-key')
+    idempotencyKey: string | string[] | undefined,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<Record<string, unknown>> {
-    const authHeader = request.headers.authorization;
-    const outcome =
-      authHeader !== undefined
-        ? await this.createForAuthenticatedAdmin(
-            authHeader,
-            input,
-            idempotencyKey,
-            request,
-            response,
-          )
-        : await this.createAnonymous(input, idempotencyKey, request, response);
+    if (auth.subject.kind !== ActorKind.MERCHANT_ADMIN) {
+      throw new RoleForbiddenException();
+    }
+    const key = validateMerchantIdempotencyKey(idempotencyKey);
+    const body = (await createMerchantBodyPipe.transform(
+      requirePlainObject(input),
+      {
+        type: 'body',
+        metatype: CreateMerchantRequestDto,
+      },
+    )) as CreateMerchantRequestDto;
+
+    this.enforceSignupRateLimit(request, response);
+
+    let outcome;
+    try {
+      outcome = await this.onboardMerchant.execute({
+        idempotencyKey: key,
+        name: body.name,
+        adminId: auth.subject.id,
+        sessionId: auth.sessionId,
+      });
+    } catch (error) {
+      if (error instanceof IdempotencyInProgressException) {
+        response.setHeader('Retry-After', 1);
+      }
+      throw error;
+    }
 
     response.status(outcome.httpStatus);
     if (typeof outcome.body.merchantId === 'string') {
+      const basePath = request.path.startsWith('/api/')
+        ? '/api/v1/merchants'
+        : '/v1/merchants';
       response.setHeader(
         'Location',
-        '/api/v1/merchants/' + encodeURIComponent(outcome.body.merchantId),
+        `${basePath}/${encodeURIComponent(outcome.body.merchantId)}`,
       );
     }
     response.setHeader('Cache-Control', 'no-store');
     return outcome.body;
   }
 
-  private async createForAuthenticatedAdmin(
-    authHeader: string,
-    input: unknown,
-    idempotencyKey: string | undefined,
-    request: Request,
-    response: Response,
-  ) {
-    const match = /^Bearer\s+([^\s]+)$/i.exec(authHeader.trim());
-    if (!match || !this.tokenVerifier) {
-      throw new InvalidAdminSessionException();
-    }
-    let verified: VerifiedToken;
-    try {
-      verified = await this.tokenVerifier.verify(match[1]);
-    } catch (error) {
-      if (error instanceof TokenVerificationErrorException) {
-        throw new InvalidAdminSessionException();
-      }
-      throw error;
-    }
-    if (verified.subject.kind !== ActorKind.MERCHANT_ADMIN) {
-      throw new RoleForbiddenException();
-    }
-
-    const body = (await bindBodyPipe.transform(requirePlainObject(input), {
-      type: 'body',
-      metatype: BindMerchantRequestDto,
-    })) as BindMerchantRequestDto;
-
-    this.enforceSignupRateLimit(request, response);
-
-    return this.onboardMerchant.bindAuthenticated({
-      idempotencyKey,
-      name: body.name,
-      adminId: verified.subject.id,
-      sessionId: verified.sessionId,
-    });
-  }
-
-  private async createAnonymous(
-    input: unknown,
-    idempotencyKey: string | undefined,
-    request: Request,
-    response: Response,
-  ) {
-    const body = (await signupBodyPipe.transform(requirePlainObject(input), {
-      type: 'body',
-      metatype: CreateMerchantRequestDto,
-    })) as CreateMerchantRequestDto;
-
-    this.enforceSignupRateLimit(request, response);
-
-    return this.onboardMerchant.execute({
-      idempotencyKey,
-      name: body.name,
-      admin: body.admin,
-    });
-  }
-
   private enforceSignupRateLimit(request: Request, response: Response): void {
-    const delay = this.signupRateLimit.retryAfter(request.ip ?? 'unknown');
+    const delay = this.signupRateLimit.retryAfter(clientIp(request));
     if (delay !== null) {
       response.setHeader('Retry-After', delay);
       throw new HttpException(
@@ -215,10 +193,22 @@ export class MerchantsController {
 
   @Get(':merchantId')
   @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @ApiOkResponse({ type: MerchantResponseDto })
+  @ApiUnauthorizedResponse({
+    description: 'UNAUTHENTICATED. Valid live bearer session is required.',
+  })
+  @ApiForbiddenResponse({
+    description: 'FORBIDDEN. Caller cannot access this merchant.',
+  })
+  @ApiNotFoundResponse({
+    description: 'MERCHANT_NOT_FOUND.',
+  })
   async getMerchantById(
+    @CurrentAuthContext() auth: VerifiedToken,
     @Param('merchantId') merchantId: string,
   ): Promise<MerchantResponseDto> {
-    const merchant = await this.getMerchant.execute(merchantId);
+    const merchant = await this.getMerchant.execute(merchantId, auth);
     const dto = new MerchantResponseDto();
     dto.merchantId = merchant.merchantId;
     dto.name = merchant.name;

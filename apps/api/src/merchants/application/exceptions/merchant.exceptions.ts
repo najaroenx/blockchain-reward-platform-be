@@ -1,6 +1,10 @@
 export class MissingIdempotencyKeyException extends Error {}
 
-export class AdminEmailConflictException extends Error {}
+export class AccountDisabledException extends Error {
+  constructor() {
+    super('บัญชีผู้ดูแลถูกระงับการใช้งาน');
+  }
+}
 
 export class MerchantAlreadyBoundException extends Error {
   constructor() {
