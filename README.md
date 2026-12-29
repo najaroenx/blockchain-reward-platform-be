@@ -149,7 +149,7 @@ make be0302-local-test
 ใช้ได้ทันทีโดยไม่ต้องตั้งค่า AWS credentials หรือสร้างไฟล์ `.env` ตัว API สร้างคีย์ JWT สำหรับ local ตอนเริ่มรัน
 
 สำหรับลองด้วยตัวเอง เปิด Swagger ที่ `http://127.0.0.1:3010/docs`
-หรือใช้ [Postman collection](postman/merchants.postman_collection.json) โดยตั้ง `baseUrl` เป็น `http://127.0.0.1:3010` และรันถึงคำขอ `Read the merchant`
+หรือใช้ [Postman collection](postman/merchants.postman_collection.json) โดยตั้ง `baseUrl` เป็น `http://127.0.0.1:3010` แล้วรันทุก folder ยกเว้น `Provision to ACTIVE` ซึ่งต้องใช้ Worker กับ Indexer
 ใช้ `make be0302-local-up` เพื่อเริ่มระบบอย่างเดียว และ `make be0302-local-down` เพื่อหยุดระบบพร้อมเก็บข้อมูลใน PostgreSQL ไว้
 หากพอร์ต 3010 ถูกใช้ ให้รันด้วย `BE0302_LOCAL_PORT=3011 make be0302-local-test`
 คีย์ KMS จำลองอยู่ในหน่วยความจำและจะหายเมื่อหยุด container ส่วนข้อมูลร้านยังอยู่ใน PostgreSQL volume ของโครงการนี้

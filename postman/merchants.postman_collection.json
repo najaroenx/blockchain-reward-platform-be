@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "FEAT-01 Merchant onboarding",
-    "description": "Run the whole collection in order against the sandbox (make sandbox-up). Each run registers a new admin and merchant. Polling needs the provisioning Worker and Indexer; where only the API runs (make be0302-local-up), run the requests up to 'Read the merchant'.",
+    "description": "Run all folders in order against the sandbox (make sandbox-up). Each run registers new admins and one merchant. 'Provision to ACTIVE' needs the provisioning Worker and Indexer. Where only the API runs (make be0302-local-up), run the other folders. Every folder uses values saved by 'Sign up'.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -20,525 +20,991 @@
   ],
   "item": [
     {
-      "name": "Register an admin",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "url": "{{baseUrl}}/api/v1/auth/register",
-        "body": {
-          "mode": "raw",
-          "raw": "{\"email\": \"{{signupEmail}}\", \"displayName\": \"Sample Admin\", \"password\": \"{{signupPassword}}\"}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        }
-      },
-      "event": [
+      "name": "Sign up",
+      "description": "Register, log in and create a merchant. The merchant starts as PENDING. Needs only the API.",
+      "item": [
         {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "const ref = pm.variables.replaceIn('{{$guid}}');",
-              "pm.collectionVariables.set('signupKey', 'signup-' + ref);",
-              "pm.collectionVariables.set('signupEmail', ref + '@example.com');",
-              "pm.collectionVariables.set('pollCount', '0');"
-            ]
+          "name": "Register an admin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\": \"{{signupEmail}}\", \"displayName\": \"Sample Admin\", \"password\": \"{{signupPassword}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const ref = pm.variables.replaceIn('{{$guid}}');",
+                  "pm.collectionVariables.set('signupKey', 'signup-' + ref);",
+                  "pm.collectionVariables.set('signupEmail', ref + '@example.com');",
+                  "pm.collectionVariables.set('pollCount', '0');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('adminId', pm.response.json().adminId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Log in",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\": \"{{signupEmail}}\", \"password\": \"{{signupPassword}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('accessToken', pm.response.json().accessToken);",
+                  "pm.collectionVariables.set('refreshToken', pm.response.headers.get('Set-Cookie').match(/refresh_token=([^;]+)/)[1]);"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
           }
         },
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
-              "pm.collectionVariables.set('adminId', pm.response.json().adminId);"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Log in",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "url": "{{baseUrl}}/api/v1/auth/login",
-        "body": {
-          "mode": "raw",
-          "raw": "{\"email\": \"{{signupEmail}}\", \"password\": \"{{signupPassword}}\"}",
-          "options": {
-            "raw": {
-              "language": "json"
+          "name": "Create pending merchant",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{signupKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/merchants",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Sample merchant\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
-          }
-        }
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "pm.collectionVariables.set('accessToken', pm.response.json().accessToken);",
-              "pm.collectionVariables.set('refreshToken', pm.response.headers.get('Set-Cookie').match(/refresh_token=([^;]+)/)[1]);"
-            ]
-          }
-        }
-      ],
-      "protocolProfileBehavior": {
-        "disableCookies": true
-      }
-    },
-    {
-      "name": "Create pending merchant",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
           },
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          },
-          {
-            "key": "Idempotency-Key",
-            "value": "{{signupKey}}"
-          }
-        ],
-        "url": "{{baseUrl}}/v1/merchants",
-        "body": {
-          "mode": "raw",
-          "raw": "{\"name\": \"Sample merchant\"}",
-          "options": {
-            "raw": {
-              "language": "json"
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "const parsed = pm.response.json();",
+                  "pm.test('Pending merchant and provisioning', () => {",
+                  "  pm.expect(parsed.status).to.eql('PENDING');",
+                  "  pm.expect(parsed.admin.adminId).to.eql(pm.collectionVariables.get('adminId'));",
+                  "  pm.expect(parsed.provisioning.status).to.eql('PENDING');",
+                  "  pm.expect(parsed.wallet.address).to.match(/^0x[0-9a-f]{40}$/);",
+                  "  pm.expect(parsed.wallet.ready).to.eql(false);",
+                  "});",
+                  "pm.test('Location refers to this merchant', () => pm.expect(pm.response.headers.get('Location')).to.eql('/v1/merchants/' + parsed.merchantId));",
+                  "pm.collectionVariables.set('signupResponse', pm.response.text());",
+                  "pm.collectionVariables.set('merchantId', parsed.merchantId);",
+                  "pm.collectionVariables.set('operationId', parsed.provisioning.operationId);"
+                ]
+              }
             }
-          }
-        }
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
-              "const parsed = pm.response.json();",
-              "pm.test('Pending merchant and provisioning', () => {",
-              "  pm.expect(parsed.status).to.eql('PENDING');",
-              "  pm.expect(parsed.admin.adminId).to.eql(pm.collectionVariables.get('adminId'));",
-              "  pm.expect(parsed.provisioning.status).to.eql('PENDING');",
-              "  pm.expect(parsed.wallet.address).to.match(/^0x[0-9a-f]{40}$/);",
-              "  pm.expect(parsed.wallet.ready).to.eql(false);",
-              "});",
-              "pm.test('Location refers to this merchant', () => pm.expect(pm.response.headers.get('Location')).to.eql('/v1/merchants/' + parsed.merchantId));",
-              "pm.collectionVariables.set('signupResponse', pm.response.text());",
-              "pm.collectionVariables.set('merchantId', parsed.merchantId);",
-              "pm.collectionVariables.set('operationId', parsed.provisioning.operationId);"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Replay the same request",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          },
-          {
-            "key": "Idempotency-Key",
-            "value": "{{signupKey}}"
-          }
-        ],
-        "url": "{{baseUrl}}/v1/merchants",
-        "body": {
-          "mode": "raw",
-          "raw": "{\"name\": \"Sample merchant\"}",
-          "options": {
-            "raw": {
-              "language": "json"
+          ],
+          "response": [
+            {
+              "name": "201 pending merchant",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{accessToken}}"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{signupKey}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/v1/merchants",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"name\": \"Sample merchant\"}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"merchantId\": \"mch_81dc0ad44e88\",\n  \"name\": \"Sample merchant\",\n  \"status\": \"PENDING\",\n  \"createdAt\": \"2026-12-29T08:07:58.612Z\",\n  \"admin\": {\n    \"adminId\": \"adm_e214f4a38291\"\n  },\n  \"wallet\": {\n    \"address\": \"0x7d046da2ef2f78491983cd049565923be6284aad\",\n    \"ready\": false\n  },\n  \"provisioning\": {\n    \"operationId\": \"op_a06e767297fa\",\n    \"status\": \"PENDING\"\n  }\n}"
             }
-          }
-        }
-      },
-      "event": [
+          ]
+        },
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
-              "pm.test('Same response', () => pm.expect(pm.response.json()).to.eql(JSON.parse(pm.collectionVariables.get('signupResponse'))));"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Reject the key with a changed name",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          },
-          {
-            "key": "Idempotency-Key",
-            "value": "{{signupKey}}"
-          }
-        ],
-        "url": "{{baseUrl}}/v1/merchants",
-        "body": {
-          "mode": "raw",
-          "raw": "{\"name\": \"Changed merchant\"}",
-          "options": {
-            "raw": {
-              "language": "json"
+          "name": "Replay the same request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{signupKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/merchants",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Sample merchant\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
-          }
-        }
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
-              "pm.test('IDEMPOTENCY_KEY_REUSED', () => pm.expect(pm.response.json().error.code).to.eql('IDEMPOTENCY_KEY_REUSED'));"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Reject a second merchant for this admin",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
           },
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          },
-          {
-            "key": "Idempotency-Key",
-            "value": "{{signupKey}}-second"
-          }
-        ],
-        "url": "{{baseUrl}}/v1/merchants",
-        "body": {
-          "mode": "raw",
-          "raw": "{\"name\": \"Second merchant\"}",
-          "options": {
-            "raw": {
-              "language": "json"
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Same response', () => pm.expect(pm.response.json()).to.eql(JSON.parse(pm.collectionVariables.get('signupResponse'))));"
+                ]
+              }
             }
-          }
-        }
-      },
-      "event": [
+          ]
+        },
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
-              "pm.test('ADMIN_ALREADY_HAS_MERCHANT', () => pm.expect(pm.response.json().error.code).to.eql('ADMIN_ALREADY_HAS_MERCHANT'));"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Reject a missing idempotency key",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          }
-        ],
-        "url": "{{baseUrl}}/v1/merchants",
-        "body": {
-          "mode": "raw",
-          "raw": "{\"name\": \"Sample merchant\"}",
-          "options": {
-            "raw": {
-              "language": "json"
+          "name": "List provisioning operations",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Lists this operation', () => pm.expect(pm.response.json().items.map(item => item.operationId)).to.include(pm.collectionVariables.get('operationId')));"
+                ]
+              }
             }
-          }
-        }
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
-              "pm.test('IDEMPOTENCY_KEY_REQUIRED', () => pm.expect(pm.response.json().error.code).to.eql('IDEMPOTENCY_KEY_REQUIRED'));"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Reject a missing token",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "Idempotency-Key",
-            "value": "{{signupKey}}-anonymous"
-          }
-        ],
-        "url": "{{baseUrl}}/v1/merchants",
-        "body": {
-          "mode": "raw",
-          "raw": "{\"name\": \"Sample merchant\"}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        }
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
-              "pm.test('UNAUTHENTICATED', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHENTICATED'));"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Read the merchant",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          }
-        ],
-        "url": "{{baseUrl}}/v1/merchants/{{merchantId}}"
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "pm.test('Same merchant and wallet', () => {",
-              "  const created = JSON.parse(pm.collectionVariables.get('signupResponse'));",
-              "  pm.expect(pm.response.json().merchantId).to.eql(created.merchantId);",
-              "  pm.expect(pm.response.json().wallet.address).to.eql(created.wallet.address);",
-              "});"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Poll provisioning until final",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          }
-        ],
-        "url": "{{baseUrl}}/v1/operations/{{operationId}}"
-      },
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "if (Number(pm.collectionVariables.get('pollCount')) > 0) setTimeout(() => {}, 1000);"
-            ]
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/operations?kind=MERCHANT_PROVISION"
           }
         },
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "const op = pm.response.json();",
-              "const polls = Number(pm.collectionVariables.get('pollCount')) + 1;",
-              "pm.collectionVariables.set('pollCount', String(polls));",
-              "const open = ['PENDING', 'SUBMITTED', 'CONFIRMED', 'ORPHANED'].includes(op.status);",
-              "if (open && polls < Number(pm.collectionVariables.get('maxPolls'))) {",
-              "  pm.execution.setNextRequest('Poll provisioning until final');",
-              "} else {",
-              "  pm.test('Both transactions are final', () => {",
-              "    pm.expect(op.status).to.eql('FINALIZED');",
-              "    pm.expect(op.steps.map(step => [step.name, step.status])).to.eql([['whitelistMerchant', 'FINALIZED'], ['setApprovalForAll', 'FINALIZED']]);",
-              "  });",
-              "}"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Read the active merchant",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          }
-        ],
-        "url": "{{baseUrl}}/v1/merchants/{{merchantId}}"
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "const merchant = pm.response.json();",
-              "pm.test('Merchant is open and its wallet is ready', () => {",
-              "  pm.expect(merchant.status).to.eql('ACTIVE');",
-              "  pm.expect(merchant.activatedAt).to.be.a('string');",
-              "  pm.expect(merchant.wallet.ready).to.eql(true);",
-              "});"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Refresh to get a token with merchantId",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Cookie",
-            "value": "refresh_token={{refreshToken}}"
-          }
-        ],
-        "url": "{{baseUrl}}/api/v1/auth/refresh"
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "pm.collectionVariables.set('accessToken', pm.response.json().accessToken);",
-              "pm.collectionVariables.set('refreshToken', pm.response.headers.get('Set-Cookie').match(/refresh_token=([^;]+)/)[1]);"
-            ]
-          }
-        }
-      ],
-      "protocolProfileBehavior": {
-        "disableCookies": true
-      }
-    },
-    {
-      "name": "Create a coupon type as the active merchant",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
+          "name": "Read the merchant",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/merchants/{{merchantId}}"
           },
-          {
-            "key": "Authorization",
-            "value": "Bearer {{accessToken}}"
-          },
-          {
-            "key": "Idempotency-Key",
-            "value": "{{signupKey}}-coupon"
-          }
-        ],
-        "url": "{{baseUrl}}/v1/coupon-types",
-        "body": {
-          "mode": "raw",
-          "raw": "{\"name\": \"Onboarding coupon\", \"faceValue\": \"100000000000000000000\", \"totalSupply\": 10, \"startsAt\": \"{{couponStartsAt}}\", \"expiresAt\": \"{{couponExpiresAt}}\"}",
-          "options": {
-            "raw": {
-              "language": "json"
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Same merchant and wallet', () => {",
+                  "  const created = JSON.parse(pm.collectionVariables.get('signupResponse'));",
+                  "  pm.expect(pm.response.json().merchantId).to.eql(created.merchantId);",
+                  "  pm.expect(pm.response.json().wallet.address).to.eql(created.wallet.address);",
+                  "});"
+                ]
+              }
             }
-          }
+          ]
         }
-      },
-      "event": [
+      ]
+    },
+    {
+      "name": "Rejected requests",
+      "description": "Validation, idempotency and sign-in errors. Needs only the API.",
+      "item": [
         {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "const thai = offsetMs => new Date(Date.now() + offsetMs + 7 * 3600000).toISOString().slice(0, 19) + '+07:00';",
-              "pm.collectionVariables.set('couponStartsAt', thai(300000));",
-              "pm.collectionVariables.set('couponExpiresAt', thai(86400000));"
-            ]
+          "name": "Reject the key with a changed name",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{signupKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/merchants",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Changed merchant\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+                  "pm.test('IDEMPOTENCY_KEY_REUSED', () => pm.expect(pm.response.json().error.code).to.eql('IDEMPOTENCY_KEY_REUSED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject a second merchant for this admin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{signupKey}}-second"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/merchants",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Second merchant\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+                  "pm.test('ADMIN_ALREADY_HAS_MERCHANT', () => pm.expect(pm.response.json().error.code).to.eql('ADMIN_ALREADY_HAS_MERCHANT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject a missing idempotency key",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/merchants",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Sample merchant\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('IDEMPOTENCY_KEY_REQUIRED', () => pm.expect(pm.response.json().error.code).to.eql('IDEMPOTENCY_KEY_REQUIRED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject a short idempotency key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('VALIDATION_FAILED', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_FAILED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "short"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Sample merchant\"}"
+            },
+            "url": "{{baseUrl}}/v1/merchants"
           }
         },
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('HTTP 202', () => pm.response.to.have.status(202));"
-            ]
+          "name": "Reject a blank name",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('VALIDATION_FAILED', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_FAILED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{signupKey}}-blank"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"   \"}"
+            },
+            "url": "{{baseUrl}}/v1/merchants"
+          }
+        },
+        {
+          "name": "Reject an unknown field",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('VALIDATION_FAILED', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_FAILED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{signupKey}}-extra"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Sample merchant\", \"email\": \"admin@example.com\"}"
+            },
+            "url": "{{baseUrl}}/v1/merchants"
+          }
+        },
+        {
+          "name": "Reject a missing token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{signupKey}}-anonymous"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/merchants",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Sample merchant\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('UNAUTHENTICATED', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHENTICATED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject reading without a token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('UNAUTHENTICATED', () => pm.expect(pm.response.json().error.code).to.eql('UNAUTHENTICATED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/merchants/{{merchantId}}"
+          }
+        },
+        {
+          "name": "Reject an unknown merchant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+                  "pm.test('MERCHANT_NOT_FOUND', () => pm.expect(pm.response.json().error.code).to.eql('MERCHANT_NOT_FOUND'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/merchants/mch_000000000000"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Provision to ACTIVE",
+      "description": "Wait for both on-chain transactions, then use the merchant. Needs the Worker and Indexer. The poll stops after maxPolls requests, about one second apart.",
+      "item": [
+        {
+          "name": "Poll provisioning until final",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/operations/{{operationId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (Number(pm.collectionVariables.get('pollCount')) > 0) setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const op = pm.response.json();",
+                  "const polls = Number(pm.collectionVariables.get('pollCount')) + 1;",
+                  "pm.collectionVariables.set('pollCount', String(polls));",
+                  "const open = ['PENDING', 'SUBMITTED', 'CONFIRMED', 'ORPHANED'].includes(op.status);",
+                  "if (open && polls < Number(pm.collectionVariables.get('maxPolls'))) {",
+                  "  pm.execution.setNextRequest('Poll provisioning until final');",
+                  "} else {",
+                  "  pm.test('Both transactions are final', () => {",
+                  "    pm.expect(op.status).to.eql('FINALIZED');",
+                  "    pm.expect(op.steps.map(step => [step.name, step.status])).to.eql([['whitelistMerchant', 'FINALIZED'], ['setApprovalForAll', 'FINALIZED']]);",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 both transactions final",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{accessToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/v1/operations/{{operationId}}"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"operationId\": \"op_a06e767297fa\",\n  \"kind\": \"MERCHANT_PROVISION\",\n  \"status\": \"FINALIZED\",\n  \"createdAt\": \"2026-12-29T08:07:58.612000Z\",\n  \"finalizedAt\": \"2026-12-29T08:08:09.752Z\",\n  \"errorNote\": null,\n  \"events\": [\n    {\n      \"seq\": 1,\n      \"fromStatus\": null,\n      \"toStatus\": \"PENDING\",\n      \"actor\": \"MERCHANT_ADMIN\",\n      \"txHash\": null,\n      \"createdAt\": \"2026-12-29T08:07:58.612Z\"\n    },\n    {\n      \"seq\": 2,\n      \"fromStatus\": \"PENDING\",\n      \"toStatus\": \"SUBMITTED\",\n      \"actor\": \"SYSTEM\",\n      \"txHash\": \"0x7b86ab0c5d1a3cde7680a095ff15fc34b362ec460ae28417a32f49db5197af7b\",\n      \"createdAt\": \"2026-12-29T08:07:58.757Z\"\n    },\n    {\n      \"seq\": 3,\n      \"fromStatus\": \"SUBMITTED\",\n      \"toStatus\": \"CONFIRMED\",\n      \"actor\": \"SYSTEM\",\n      \"txHash\": \"0x75243de378a38e320e25816d5099ef13cf5e36625dea9ee6a9c14519a61391bd\",\n      \"createdAt\": \"2026-12-29T08:08:05.462Z\"\n    },\n    {\n      \"seq\": 4,\n      \"fromStatus\": \"CONFIRMED\",\n      \"toStatus\": \"FINALIZED\",\n      \"actor\": \"SYSTEM\",\n      \"txHash\": \"0x75243de378a38e320e25816d5099ef13cf5e36625dea9ee6a9c14519a61391bd\",\n      \"createdAt\": \"2026-12-29T08:08:09.752Z\"\n    }\n  ],\n  \"steps\": [\n    {\n      \"index\": 1,\n      \"name\": \"whitelistMerchant\",\n      \"status\": \"FINALIZED\",\n      \"txHash\": \"0x7b86ab0c5d1a3cde7680a095ff15fc34b362ec460ae28417a32f49db5197af7b\",\n      \"nonce\": 11\n    },\n    {\n      \"index\": 2,\n      \"name\": \"setApprovalForAll\",\n      \"status\": \"FINALIZED\",\n      \"txHash\": \"0x75243de378a38e320e25816d5099ef13cf5e36625dea9ee6a9c14519a61391bd\",\n      \"nonce\": 0\n    }\n  ],\n  \"eventSeq\": 4,\n  \"terminal\": true\n}"
+            }
+          ]
+        },
+        {
+          "name": "Read the active merchant",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/merchants/{{merchantId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const merchant = pm.response.json();",
+                  "pm.test('Merchant is open and its wallet is ready', () => {",
+                  "  pm.expect(merchant.status).to.eql('ACTIVE');",
+                  "  pm.expect(merchant.activatedAt).to.be.a('string');",
+                  "  pm.expect(merchant.wallet.ready).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 active merchant",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{accessToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/v1/merchants/{{merchantId}}"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"merchantId\": \"mch_81dc0ad44e88\",\n  \"name\": \"Sample merchant\",\n  \"status\": \"ACTIVE\",\n  \"createdAt\": \"2026-12-29T08:07:58.612Z\",\n  \"activatedAt\": \"2026-12-29T08:08:09.752Z\",\n  \"wallet\": {\n    \"address\": \"0x7d046da2ef2f78491983cd049565923be6284aad\",\n    \"ready\": true\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Reject a coupon type before the token is refreshed",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{signupKey}}-coupon"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/coupon-types",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Onboarding coupon\", \"faceValue\": \"100000000000000000000\", \"totalSupply\": 10, \"startsAt\": \"{{couponStartsAt}}\", \"expiresAt\": \"{{couponExpiresAt}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const thai = offsetMs => new Date(Date.now() + offsetMs + 7 * 3600000).toISOString().slice(0, 19) + '+07:00';",
+                  "pm.collectionVariables.set('couponStartsAt', thai(300000));",
+                  "pm.collectionVariables.set('couponExpiresAt', thai(86400000));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+                  "pm.test('MERCHANT_REQUIRED', () => pm.expect(pm.response.json().error.code).to.eql('MERCHANT_REQUIRED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh to get a token with merchantId",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "refresh_token={{refreshToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/refresh"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('accessToken', pm.response.json().accessToken);",
+                  "pm.collectionVariables.set('refreshToken', pm.response.headers.get('Set-Cookie').match(/refresh_token=([^;]+)/)[1]);"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          }
+        },
+        {
+          "name": "Create a coupon type as the active merchant",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{signupKey}}-coupon"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/coupon-types",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Onboarding coupon\", \"faceValue\": \"100000000000000000000\", \"totalSupply\": 10, \"startsAt\": \"{{couponStartsAt}}\", \"expiresAt\": \"{{couponExpiresAt}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const thai = offsetMs => new Date(Date.now() + offsetMs + 7 * 3600000).toISOString().slice(0, 19) + '+07:00';",
+                  "pm.collectionVariables.set('couponStartsAt', thai(300000));",
+                  "pm.collectionVariables.set('couponExpiresAt', thai(86400000));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Access by another admin",
+      "description": "A second admin cannot see the first merchant. Needs only the API.",
+      "item": [
+        {
+          "name": "Register another admin",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('otherEmail', pm.variables.replaceIn('{{$guid}}') + '@example.com');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\": \"{{otherEmail}}\", \"displayName\": \"Other Admin\", \"password\": \"{{signupPassword}}\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register"
+          }
+        },
+        {
+          "name": "Log in as the other admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('otherToken', pm.response.json().accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\": \"{{otherEmail}}\", \"password\": \"{{signupPassword}}\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Reject reading another admin's merchant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+                  "pm.test('FORBIDDEN', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{otherToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/merchants/{{merchantId}}"
+          }
+        },
+        {
+          "name": "Hide another admin's operation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+                  "pm.test('OPERATION_NOT_FOUND', () => pm.expect(pm.response.json().error.code).to.eql('OPERATION_NOT_FOUND'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{otherToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/operations/{{operationId}}"
           }
         }
       ]

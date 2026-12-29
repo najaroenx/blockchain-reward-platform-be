@@ -13,7 +13,21 @@ make sandbox-up
 npx newman run postman/merchants.postman_collection.json
 ```
 
-Collection สมัครผู้ดูแล สร้างร้าน รอจนร้านเปิด แล้วสร้างประเภทคูปอง Sandbox ใช้ finality 2 block
+| Folder | ตรวจอะไร | ต้องเปิด |
+| --- | --- | --- |
+| `Sign up` | สมัคร ล็อกอิน สร้างร้าน และส่งคำขอเดิมซ้ำ | API |
+| `Rejected requests` | ข้อมูลผิด `Idempotency-Key` ผิด และไม่ได้ล็อกอิน | API |
+| `Provision to ACTIVE` | รอจนร้านเปิด แล้วสร้างประเภทคูปอง | API, Worker และ Indexer |
+| `Access by another admin` | ผู้ดูแลคนอื่นอ่านร้านและ operation นี้ไม่ได้ | API |
+
+ทุก folder ใช้ค่าจาก `Sign up` จึงต้องรัน folder นี้ก่อนเสมอ ถ้าเปิดเฉพาะ API ให้เลือก folder ด้วย `--folder`
+
+```bash
+npx newman run postman/merchants.postman_collection.json --env-var baseUrl=http://127.0.0.1:3010 \
+  --folder "Sign up" --folder "Rejected requests" --folder "Access by another admin"
+```
+
+Sandbox ใช้ finality 2 block
 และสร้าง block ทุก 2 วินาที ร้านจึงเปิดในราว 6 block หรือประมาณ 12 วินาที
 
 ชุด `make local-backend-up` ที่ใช้ RustEVM ยังไม่เปิดขั้นตอนนี้ ร้านใหม่ในชุดนั้นจะค้างที่ `PENDING`
