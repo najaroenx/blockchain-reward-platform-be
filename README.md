@@ -125,11 +125,16 @@ BuildKit ใช้ layer cache ของ builder เดิมอัตโนม�
 
 ระหว่างพัฒนา `make api`, `make worker` และ `make indexer` จะเปิด Nest watch mode ให้แอปโหลดโค้ดใหม่เมื่อบันทึกไฟล์
 
-## สมัครร้านและตั้งคิว provision
+## สมัครและเปิดร้าน
 
-`POST /api/v1/merchants` ต้องมี `Idempotency-Key` และคืน `201` พร้อม wallet address และ
-`provisioning.operationId` ที่มีสถานะ `PENDING` เมื่อคำขอเดิมกำลังทำงาน API คืน
-`409 IDEMPOTENCY_KEY_IN_PROGRESS` หลังงานแรกเสร็จ คำขอเดิมจะได้รับผล `201` ที่บันทึกไว้
+ผู้ดูแลสมัครบัญชีและ login ก่อน แล้วเรียก `POST /v1/merchants` ด้วย access token และ `Idempotency-Key`
+API คืน `201` พร้อม wallet address และ `provisioning.operationId` ร้านเริ่มที่ `PENDING` และเปิดเป็น `ACTIVE` เอง
+เมื่อ Worker ส่งธุรกรรมสองรายการและ Indexer ยืนยันว่าถึง finality แล้ว
+
+[วิธีใช้ การตั้งค่า และการแก้ปัญหา](docs/merchant-onboarding.md)
+
+`make sandbox-up` เปิดระบบครบทุกส่วน ร้านใหม่จึงเปิดเองได้ ส่วนคำสั่งด้านล่างเปิดเฉพาะ API กับ KMS จำลอง
+ใช้ตรวจการสมัครโดยไม่มี chain ร้านจึงค้างที่ `PENDING`
 
 ### รันและทดสอบบน local
 
@@ -144,7 +149,7 @@ make be0302-local-test
 ใช้ได้ทันทีโดยไม่ต้องตั้งค่า AWS credentials หรือสร้างไฟล์ `.env` ตัว API สร้างคีย์ JWT สำหรับ local ตอนเริ่มรัน
 
 สำหรับลองด้วยตัวเอง เปิด Swagger ที่ `http://127.0.0.1:3010/docs`
-หรือใช้ [Postman collection](postman/merchants.postman_collection.json) โดยตั้ง `baseUrl` เป็น `http://127.0.0.1:3010`
+หรือใช้ [Postman collection](postman/merchants.postman_collection.json) โดยตั้ง `baseUrl` เป็น `http://127.0.0.1:3010` และรันถึงคำขอ `Read the merchant`
 ใช้ `make be0302-local-up` เพื่อเริ่มระบบอย่างเดียว และ `make be0302-local-down` เพื่อหยุดระบบพร้อมเก็บข้อมูลใน PostgreSQL ไว้
 หากพอร์ต 3010 ถูกใช้ ให้รันด้วย `BE0302_LOCAL_PORT=3011 make be0302-local-test`
 คีย์ KMS จำลองอยู่ในหน่วยความจำและจะหายเมื่อหยุด container ส่วนข้อมูลร้านยังอยู่ใน PostgreSQL volume ของโครงการนี้
@@ -152,7 +157,7 @@ make be0302-local-test
 ### ตั้งค่า AWS KMS
 
 ตั้ง `MERCHANT_WALLET_KMS_REGION` ใน `.env.api` เมื่อรัน Compose หรือใน `.env` เมื่อรัน API บนเครื่อง
-AWS SDK ใช้ credential provider chain ของ API สำหรับสิทธิ์ `kms:CreateKey` และ `kms:GetPublicKey`
+AWS SDK ใช้ credential provider chain ของ API สำหรับสิทธิ์ `kms:CreateKey` และ `kms:GetPublicKey` ส่วน Worker ใช้ `kms:Sign`
 คีย์ wallet ใช้ `ECC_SECG_P256K1` และเก็บ key reference ใน PostgreSQL สำหรับงาน provision
 เมื่อเว้น region ว่าง โหมด local/test จะใช้ wallet fixture และ production จะคืน `503 WALLET_UNAVAILABLE` สำหรับการสมัครใหม่
 

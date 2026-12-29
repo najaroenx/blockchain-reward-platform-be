@@ -427,6 +427,7 @@ async function main() {
       const envLines = [
         chainId,
         ...worker,
+        `MERCHANT_PROVISION_OWNER_LOCAL_PRIVATE_KEY=${ownerKey}`,
         `MARKETPLACE_CONTRACT_ADDRESS=${deployment.marketplaceAddress}`,
         `THB_CONTRACT_ADDRESS=${deployment.thbAddress}`,
         `VAULT_CONTRACT_ADDRESS=${deployment.vaultAddress}`,
